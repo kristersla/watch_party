@@ -1,0 +1,45 @@
+# In Sync
+
+A small, self-hosted synchronized video watch-party prototype. No external JavaScript dependencies or accounts are needed.
+
+## Run locally
+
+Requirements: Node.js 20+ and FFmpeg with libx264 and AAC support, both on PATH. Use a recent desktop Chromium browser (Chrome or Edge) with H.264/AAC Media Source support. Browser compatibility beyond this target is not verified.
+
+On Windows, install Node.js and FFmpeg (for example `winget install OpenJS.NodeJS.LTS` and `winget install Gyan.FFmpeg`), then open a fresh terminal. On Ubuntu, install FFmpeg with `sudo apt install ffmpeg` and install a supported Node version.
+
+From the extracted project directory:
+
+```sh
+npm start
+```
+
+Open http://localhost:3000. Create a room, upload a video, wait for preparation, then click **Enable playback** on each participant's browser (browser autoplay restrictions). The host can press Play even if someone is not ready; the group waits automatically. Viewers can mute their own sound but cannot control the shared timeline. Open a separate browser or private window to simulate a second participant; a copied tab may inherit the same session token.
+
+For viewers on your local network, open the host computer's LAN IP and port 3000, create the room there, and share that address with the room code. Allow the port through your firewall if necessary. A localhost link only works on the host's computer. For viewers on different networks, deploy the Node process to an internet-accessible HTTPS server with FFmpeg, writable persistent storage and a reverse proxy configured for long uploads. Do not publicly expose this prototype without adding abuse controls and authentication.
+
+## How synchronization works
+
+- FFmpeg transcodes the upload to H.264/AAC (up to 1280 pixels wide) and produces independently decodable, approximately four-second fragmented MP4 chunks. It prepares the full video on the server first; browsers fetch only a moving window, not the whole file.
+- Clients append those chunks to Media Source Extensions and keep approximately 32 seconds ahead, discarding older buffered media as playback progresses.
+- The server alone owns the playback timeline and enforces host permissions. Viewers report their buffered duration, playback readiness and position every 250 ms. Start and resume require 20 seconds of buffer from every connected viewer, or the remaining video if shorter.
+- A common future start timestamp (1.2 seconds ahead) lets everyone prepare for a coordinated start. Client/server clock offsets are estimated from round trips. Small drift is corrected by playback speed and larger drift by seeking.
+- While playing, a participant reporting less than three seconds buffered, stalled media, or a stale connection pauses the group. Playback resumes only when every remaining participant is ready again. A participant is removed after ten seconds without a heartbeat so an abandoned tab does not block the room forever. New viewers joining an active room cause a group rebuffer.
+- If the host pauses, the room remains paused until they press Play. Seeking also triggers group readiness checks before resuming when appropriate.
+
+Exact zero latency and frame-accurate playback are not guaranteed: network delays, browser scheduling, clock estimation and decoder behavior affect precision. The protocol is designed to minimize drift, prevent most interruptions and recover automatically, not eliminate physical latency.
+
+## Project layout
+
+- `server.mjs`: HTTP server, room membership, authorization, upload, FFmpeg and media delivery.
+- `sync.mjs`: room clock and buffering state machine.
+- `public/`: browser interface and chunk playback client.
+- `test/`: server-side synchronization tests (`npm test`).
+
+## Prototype limits
+
+The server stores room state in memory and videos on local disk. Restarting loses rooms; old upload directories need manual cleanup. Single-server only, one fixed video quality, maximum 2 GB source upload, maximum 30 people per room. Users with connections too slow for the encoded bitrate may repeatedly pause the group. No DRM, account system, adaptive bitrate, production security hardening or automatic storage expiry. Anyone who obtains an unguessable media URL can fetch the corresponding media; only upload videos you have the right to share. Host room tokens are separate from the invite codes and checked server-side.
+
+## Verification
+
+Five automated synchronization-state tests pass. The HTTP API was exercised with two separate participant tokens, a real FFmpeg-transcoded test video, segment retrieval, unauthorized viewer play rejection, and the all-ready playback transition. Full browser playback was not verified because the test environment blocks browser navigation, so real-device playback and timing should be tested locally before deploying.
