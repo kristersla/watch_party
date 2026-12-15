@@ -18,6 +18,7 @@ const key = 'isolated-smoke-test-key-only';
 const quality = process.env.SMOKE_QUALITY || '720p';
 assert.ok(['720p','1080p','1440p'].includes(quality));
 const highRes = quality !== '720p';
+const copyMode=process.env.SMOKE_MODE==='copy';
 const dimensions = quality === '1440p' ? '2560x1440' : quality === '1080p' ? '1920x1080' : '320x180';
 const fixtureDuration = highRes ? 5 : 24;
 let server, exited, logs = '';
@@ -54,7 +55,7 @@ try {
     '-f', 'lavfi', '-i', 'testsrc=size='+dimensions+':rate='+(highRes?24:10),
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
     '-t', String(fixtureDuration), '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac', fixture], { timeout: 60000 });
+    '-g',String(highRes?48:20),'-c:a','aac','-ac',copyMode?'2':'1','-b:a','128k', fixture], { timeout: 60000 });
   check('synthetic video and audio generated');
   server = spawn(process.execPath, ['server.mjs'], {
     cwd: root,
@@ -100,7 +101,7 @@ try {
   let sawEncoding=false;
   while(!uploadDone){
     const snapshot=await expect(api+'heartbeat',{token:host.token,data:{}},200);
-    if(snapshot.progress?.stage==='encoding'){
+    if(snapshot.progress?.stage==='encoding'||snapshot.progress?.stage==='packaging'){
       sawEncoding=true;
       assert.ok(snapshot.progress.totalSeconds>=fixtureDuration-1);
       assert.ok(snapshot.progress.percent>=0&&snapshot.progress.percent<=99);
@@ -110,12 +111,14 @@ try {
   }
   const upload=await uploadTask;
   assert.equal(upload.state.progress,null);
-  if(highRes)assert.ok(sawEncoding,'encoding progress was not reported');
+  if(highRes&&!copyMode)assert.ok(sawEncoding,'encoding progress was not reported');
   check('upload progress clears after completion'+(sawEncoding?' and encoding progress was observed':''));
   assert.ok(upload.state.video);
   assert.ok(upload.state.video.duration >= fixtureDuration-1);
   assert.ok(upload.state.video.segments.length >= (highRes?1:5));
   assert.equal(upload.state.video.quality, quality);
+  assert.equal(upload.state.video.preparation,copyMode?'copied':'encoded');
+  check('preparation method verified: '+upload.state.video.preparation);
   const video = upload.state.video;
   const videoDir = path.join(storage, 'rooms', host.code, video.id);
   await absent(path.join(videoDir, 'source'));
