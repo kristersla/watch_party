@@ -75,3 +75,6 @@ button{border-color:var(--line);background:#222226;border-radius:6px;padding:8px
 /* Idle controls use a non-overlapping reveal strip. Do not mask the YouTube iframe. */
 .player-frame.is-fullscreen.youtube-mode.controls-hidden .reveal-controls{cursor:none;background:#000;color:#777}
 .player-frame.is-fullscreen.controls-hidden{cursor:none}
+
+/* A blank, non-overlapping edge target replaces the visible Show controls label. */
+.player-frame.is-fullscreen.youtube-mode.controls-hidden .reveal-controls{flex:0 0 8px;min-height:8px;height:8px;background:#000;color:transparent;font-size:0;cursor:none;outline-offset:-2px}
