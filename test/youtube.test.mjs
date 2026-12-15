@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {youtubeId,validYoutubeDuration} from '../youtube.mjs';
-import {status,reconcile,transition,youtubeOffset} from '../sync.mjs';
+import {status,reconcile,transition,youtubeOffset,YOUTUBE_START_GRACE,YOUTUBE_BAD_FOR} from '../sync.mjs';
 const id='M7lc1UVf-VE';
 test('parses only recognized YouTube video URLs',()=>{
   for(const url of ['https://www.youtube.com/watch?v='+id+'&t=30','https://youtu.be/'+id+'?si=abc','https://m.youtube.com/shorts/'+id,'https://youtube.com/embed/'+id])assert.equal(youtubeId(url),id);
@@ -22,11 +22,30 @@ test('YouTube uses actual readiness rather than invented buffered seconds',()=>{
   guest.report.stalled=true;reconcile(r,now);assert.equal(r.phase,'buffering');
   guest.report.stalled=false;reconcile(r,now);assert.equal(r.phase,'playing');
 });
-test('YouTube group freezes when a viewer buffers after startup grace',()=>{
-  const now=10000,r=room(now);reconcile(r,now);const t=r.startAt+2600;
-  for(const p of r.members.values()){p.last=t;p.report={...p.report,rev:r.rev,time:2.6};}
-  r.members.get('guest').report.stalled=true;reconcile(r,t);
-  assert.equal(r.phase,'buffering');assert.ok(Math.abs(r.position-2.6)<.01);
+test('brief YouTube buffering does not freeze group playback',()=>{
+  const now=10000,r=room(now);reconcile(r,now);
+  const t=r.startAt+YOUTUBE_START_GRACE+100;
+  const report=(at,stalled)=>{
+    for(const [id,p] of r.members){p.last=at;p.report={...p.report,rev:r.rev,time:(at-r.startAt)/1000,sampledAt:at,stalled:id==='guest'&&stalled};}
+    reconcile(r,at);
+  };
+  report(t,true);assert.equal(r.phase,'playing');
+  report(t+900,false);assert.equal(r.phase,'playing');
+  report(t+1500,true);assert.equal(r.phase,'playing');
+  report(t+1500+YOUTUBE_BAD_FOR-1,true);assert.equal(r.phase,'playing');
+  report(t+1500+YOUTUBE_BAD_FOR,true);assert.equal(r.phase,'buffering');
+});
+test('a transient offset does not freeze playback but persistent severe drift does',()=>{
+  const r=room(10000);reconcile(r,10000);
+  const t=r.startAt+YOUTUBE_START_GRACE+100;
+  const report=(at,lag)=>{
+    for(const [id,p] of r.members){p.last=at;p.report={...p.report,rev:r.rev,sampledAt:at,time:(at-r.startAt)/1000-(id==='guest'?lag:0)};}
+    reconcile(r,at);
+  };
+  report(t,3);assert.equal(r.phase,'playing');
+  report(t+600,.5);assert.equal(r.phase,'playing');
+  report(t+1000,3);assert.equal(r.phase,'playing');
+  report(t+1000+YOUTUBE_BAD_FOR,3);assert.equal(r.phase,'buffering');
 });
 test('YouTube stale revisions and unready viewers cannot start room',()=>{
   const now=10000,r=room(now),guest=r.members.get('guest');
@@ -42,9 +61,9 @@ test('YouTube reports a hidden player and waits until visible again',()=>{
   guest.report.viewHidden=false;reconcile(r,now);assert.equal(r.phase,'playing');
 });
 
-test('YouTube readiness rejects viewers half a second out of position',()=>{
+test('YouTube readiness rejects viewers more than 0.8 seconds out of position',()=>{
   const now=10000,r=room(now),guest=r.members.get('guest');
-  guest.report.time=.65;assert.equal(status(r,guest,now),'Synchronizing');
+  guest.report.time=.95;assert.equal(status(r,guest,now),'Synchronizing');
   reconcile(r,now);assert.equal(r.phase,'buffering');
   guest.report.time=.25;reconcile(r,now);assert.equal(r.phase,'playing');
 });
@@ -54,5 +73,5 @@ test('YouTube offsets compare timestamps at sample time, not heartbeat age',()=>
   p.last=t-500;p.report={...p.report,rev:r.rev,sampledAt:t-600,time:3.4};
   assert.ok(Math.abs(youtubeOffset(r,p,t))<.001);
   assert.equal(status(r,p,t),'Ready');
-  p.report.time=1.8;assert.equal(status(r,p,t),'Synchronizing');
+  p.report.time=.5;assert.equal(status(r,p,t),'Synchronizing');
 });

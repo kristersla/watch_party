@@ -3,8 +3,10 @@ export const LOW_BUFFER = 3;
 export const STALE = 3000;
 export const EXPIRE = 10000;
 export const START_DELAY = 1200;
-export const YOUTUBE_READY_TOLERANCE = .5;
-export const YOUTUBE_PLAY_TOLERANCE = 1.15;
+export const YOUTUBE_READY_TOLERANCE = .8;
+export const YOUTUBE_PLAY_TOLERANCE = 2.5;
+export const YOUTUBE_BAD_FOR = 1800;
+export const YOUTUBE_START_GRACE = 3500;
 // Compare a reported position against the room clock at the time it was sampled,
 // rather than treating an old heartbeat as a current playback position.
 export function youtubeOffset(r,p,now=Date.now()){
@@ -41,11 +43,34 @@ export function status(r, p, now = Date.now()) {
   if (s.stalled || s.ahead + 0.18 < needed || (r.phase !== 'playing' && Math.abs(s.time-target)>0.25)) return 'Buffering';
   return 'Ready';
 }
+// A seek, resolution change or brief iframe resize can transiently produce a
+// buffering state. Require a sustained playback problem before freezing the room.
+function youtubeMustFreeze(r,now){
+  let freeze=false;
+  for(const p of r.members.values()){
+    const current=status(r,p,now);
+    if(current==='Ready'){
+      p.youtubeBad=null;
+      continue;
+    }
+    if(['Connection lost','Playback error','Player not visible','Enable playback'].includes(current)){
+      freeze=true;
+      continue;
+    }
+    if(!p.youtubeBad||p.youtubeBad.rev!==r.rev)p.youtubeBad={rev:r.rev,since:now};
+    if(now-p.youtubeBad.since>=YOUTUBE_BAD_FOR)freeze=true;
+  }
+  return freeze;
+}
 export function reconcile(r, now = Date.now()) {
   for (const [id,p] of r.members) if (now-p.last>EXPIRE) r.members.delete(id);
   if (!r.video || !r.wantPlay) return;
   if (!r.members.has(r.host)) { r.wantPlay=false; transition(r,'paused',position(r,now),now); return; }
   if (position(r, now) >= r.video.duration - 0.04) { r.wantPlay=false; transition(r,'paused',r.video.duration,now); return; }
   if (r.phase === 'buffering' && [...r.members.values()].every(p=>status(r,p,now)==='Ready')) transition(r,'playing',r.position,now);
-  else if (r.phase === 'playing' && now > r.startAt + (r.video.kind==='youtube'?2500:450) && [...r.members.values()].some(p=>status(r,p,now)!=='Ready')) freeze(r,now);
+  else if(r.phase==='playing'){
+    if(r.video.kind==='youtube'){
+      if(now>r.startAt+YOUTUBE_START_GRACE&&youtubeMustFreeze(r,now))freeze(r,now);
+    }else if(now>r.startAt+450&&[...r.members.values()].some(p=>status(r,p,now)!=='Ready'))freeze(r,now);
+  }
 }

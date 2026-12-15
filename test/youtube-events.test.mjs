@@ -20,14 +20,13 @@ test('buffering, repeat state and invisible playback do not send controls',()=>{
   for(const change of [{code:3},{previous:1},{phase:'buffering',wantPlay:true},{visible:false},{connected:false},{duration:0}])assert.equal(nativeGroupAction({...base,...change}),null);
 });
 
-test('correction seeks major drift and gently corrects minor drift',()=>{
-  const base={playing:true,code:1,rates:[.75,1,1.25],rate:1};
-  assert.deepEqual(youtubeCorrection({...base,delta:.4}),{seek:false,rate:1.25});
-  assert.deepEqual(youtubeCorrection({...base,delta:-.4}),{seek:false,rate:.75});
-  assert.deepEqual(youtubeCorrection({...base,delta:.1,rate:1.25}),{seek:false,rate:1});
-  assert.deepEqual(youtubeCorrection({...base,delta:1.2}),{seek:true,rate:1});
-  assert.deepEqual(youtubeCorrection({...base,delta:.6,rates:[1]}),{seek:true,rate:1});
-  assert.deepEqual(youtubeCorrection({...base,playing:false,delta:.4}),{seek:true,rate:1});
+test('correction ignores minor playback drift and never changes rate',()=>{
+  const base={playing:true,code:1};
+  assert.deepEqual(youtubeCorrection({...base,delta:.4}),{seek:false,rate:1});
+  assert.deepEqual(youtubeCorrection({...base,delta:-1.2}),{seek:false,rate:1});
+  assert.deepEqual(youtubeCorrection({...base,delta:1.6}),{seek:true,rate:1});
+  assert.deepEqual(youtubeCorrection({...base,delta:4,code:3}),{seek:false,rate:1});
+  assert.deepEqual(youtubeCorrection({...base,playing:false,delta:.7}),{seek:true,rate:1});
 });
 test('programmatic seek events never trigger native host controls',()=>{
   assert.equal(nativeGroupAction({...base,seekCommand:true}),null);

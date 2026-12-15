@@ -53,7 +53,9 @@ const CONTROL_IDLE_MS=3000,CONTROL_LEAVE_MS=450;
 let hideControlsAt=0;
 try{fillVideo=localStorage.getItem('insync-fill')!=='fit';}catch{}
 const fullscreenActive=()=>document.fullscreenElement===playerFrame||document.webkitFullscreenElement===playerFrame||playerFrame.classList.contains('expanded');
-const moviePlaying=()=>!!state?.video&&state.phase==='playing'&&enabled&&!mediaError&&(isYoutube()?yt?.ready&&yt.player.getPlayerState()===1:!v.paused&&!v.ended);
+// Keep the iframe geometry stable through automatic group buffering. Only an
+// explicit group pause (or playback error) should force controls to reopen.
+const moviePlaying=()=>!!state?.video&&enabled&&!mediaError&&(isYoutube()?state.wantPlay&&yt?.ready:state.phase==='playing'&&!v.paused&&!v.ended);
 function setFill(){
   playerFrame.classList.toggle('fill-video',fillVideo);
   $('fitMode').textContent=fillVideo?'Fit video':'Fill screen';
@@ -311,7 +313,7 @@ async function loadYoutube(audio={}){
   destroyYoutube();mediaError=false;enabled=false;
   const start=Math.max(0,Math.floor(target()));
   $('youtubeConsent').hidden=true;
-  const c={source:state.video.id,videoId:state.video.youtubeId,player:null,ready:false,priming:false,primeTimer:null,lastCommand:0,lastSeek:0,seekUntil:0,pauseUntil:0,playUntil:0,rate:1,nativePending:null,metaPending:false,lastMeta:0,blocked:false,lastPlayerState:-1};
+  const c={source:state.video.id,videoId:state.video.youtubeId,player:null,ready:false,priming:false,primeTimer:null,lastCommand:0,lastSeek:0,seekUntil:0,pauseUntil:0,playUntil:0,rate:1,rateRequestedAt:0,driftSince:0,driftSign:0,syncRev:null,nativePending:null,metaPending:false,lastMeta:0,blocked:false,lastPlayerState:-1};
   yt=c;
   $('youtubeNotice').textContent='Loading YouTube…';
   try{
@@ -382,7 +384,7 @@ function youtubeState(c,code){
   });
   if(code===1){
     c.priming=false;clearTimeout(c.primeTimer);
-    c.playUntil=0;enabled=true;c.blocked=false;sendYoutubeMetadata(c);
+    enabled=true;c.blocked=false;sendYoutubeMetadata(c);
     if(action==='play'){
       // Start through the server, not directly on the guest players.
       nativeYoutubeControl(c,'play');
@@ -393,10 +395,11 @@ function youtubeState(c,code){
     if(action==='pause'){
       // The host's native pause is a room pause, not a local readiness failure.
       nativeYoutubeControl(c,'pause');
-    }else if(!state?.host&&previous===1&&now>c.pauseUntil&&!youtubeGeometrySettling()&&state.phase==='playing'&&now+clockOffset>=state.startAt){
+    }else if(!state?.host&&previous===1&&now>c.pauseUntil&&now>c.seekUntil&&now>c.playUntil&&!youtubeGeometrySettling()&&state.phase==='playing'&&now+clockOffset>=state.startAt){
       enabled=false;$('youtubeNotice').textContent='You paused locally. Click Ready to watch to rejoin.';
     }
-    c.pauseUntil=0;
+    // Keep the command guard until its deadline; YouTube can emit duplicate
+    // or delayed state events during a seek or layout transition.
   }
   render();
 }
@@ -431,8 +434,8 @@ function setYoutubeRate(c,rate){
   if(!c?.ready)return;
   // YouTube can reset its rate after a seek. Read the actual rate, not just our last request.
   try{
-    if(c.player.getPlaybackRate()!==rate&&c.rate!==rate){c.player.setPlaybackRate(rate);c.rate=rate;}
-    else if(c.player.getPlaybackRate()===rate)c.rate=rate;
+    if(c.player.getPlaybackRate()===rate){c.rate=rate;return;}
+    if(c.rate!==rate||Date.now()-c.rateRequestedAt>1500){c.player.setPlaybackRate(rate);c.rate=rate;c.rateRequestedAt=Date.now();}
   }catch{}
 }
 function syncYoutube(){
@@ -445,25 +448,34 @@ function syncYoutube(){
   if(c.priming||c.nativePending)return;
   const now=Date.now(),code=c.player.getPlayerState(),actual=c.player.getCurrentTime(),t=target();
   const playing=state.phase==='playing'&&now+clockOffset>=state.startAt;
+  if(c.syncRev!==state.rev){c.syncRev=state.rev;c.driftSince=0;c.driftSign=0;}
   if(!enabled){if(code===1)pauseYoutube();return;}
   if(!playing&&code===1){pauseYoutube();return;}
   if(!state.video.duration||!Number.isFinite(actual))return;
-  if(code===3){setYoutubeRate(c,1);return;}
+  // Do not chase changing timestamps while YouTube is already loading.
+  if(code===3){c.driftSince=0;c.driftSign=0;return;}
+  if(playing&&youtubeGeometrySettling()){c.driftSince=0;c.driftSign=0;return;}
+  if(playing&&[2,5,-1].includes(code)&&!c.blocked){
+    // After a group start, allow the embedded player to start before correcting
+    // drift. Repeated seeks on a paused player can starve the play command.
+    if(now-c.lastCommand>1500&&now>=c.seekUntil){
+      c.lastCommand=now;c.playUntil=now+3000;c.player.playVideo();
+    }
+    return;
+  }
+  if(playing&&code!==1)return;
   const delta=t-actual;
-  let rates=[1],rate=1;
-  try{rates=c.player.getAvailablePlaybackRates();rate=c.player.getPlaybackRate();}catch{}
-  const correction=youtubeCorrection({delta,playing,code,rates,rate});
-  if(correction.seek&&now-c.lastSeek>1800){
-    c.lastSeek=now;c.seekUntil=now+2000;
-    setYoutubeRate(c,1);
-    c.player.seekTo(t,true);
-    return;
-  }
-  if(playing&&[2,5,-1].includes(code)&&!c.blocked&&now-c.lastCommand>900){
-    c.lastCommand=now;c.playUntil=now+3000;c.player.playVideo();
-    return;
-  }
-  setYoutubeRate(c,correction.rate);
+  const correction=youtubeCorrection({delta,playing,code});
+  setYoutubeRate(c,1);
+  if(!correction.seek){c.driftSince=0;c.driftSign=0;return;}
+  const sign=Math.sign(delta);
+  if(!c.driftSince||c.driftSign!==sign){c.driftSince=now;c.driftSign=sign;}
+  // Small temporary deviations are not worth interrupting playback. While
+  // paused, aligning to the fixed room target is safe and necessary.
+  if(playing&&(now+clockOffset<state.startAt+2500||now-c.driftSince<1500))return;
+  if(now-c.lastSeek<(playing?5000:2000)||now<c.seekUntil)return;
+  c.lastSeek=now;c.seekUntil=now+2500;c.driftSince=0;c.driftSign=0;
+  c.player.seekTo(t,true);
 }
 function loadMedia(video,t){if(media){media.abort.abort();if(media.url)URL.revokeObjectURL(media.url);}v.pause();v.removeAttribute('src');v.load();mediaError=false;$('playerError').hidden=true;const c={abort:new AbortController(),video,url:null,next:Math.max(0,video.segments.findLastIndex(s=>s.start<=Math.max(0,t-.2))),initialTarget:t};media=c;runMedia(c).catch(e=>{if(c!==media||c.abort.signal.aborted)return;mediaError=true;$('playerError').textContent='Video loading failed: '+e.message+' · Click Retry playback.';$('playerError').hidden=false;render();});}
 async function runMedia(c){const type='video/mp4; codecs="'+c.video.codecs+'"';if(!window.MediaSource||!MediaSource.isTypeSupported(type))throw Error('This browser does not support the video codec. Try desktop Chrome or Edge.');const ms=new MediaSource();c.url=URL.createObjectURL(ms);v.src=c.url;await new Promise((res,rej)=>{ms.addEventListener('sourceopen',res,{once:true});c.abort.signal.addEventListener('abort',()=>rej(Error('Cancelled')),{once:true});});const sb=ms.addSourceBuffer(type);ms.duration=c.video.duration;const base=appUrl('media/'+session.code+'/'+c.video.id+'/');async function download(file){let last;for(let i=0;i<4;i++){try{const response=await fetch(base+file,{signal:c.abort.signal,headers:{'X-Room-Token':session.token}});if(!response.ok)throw Error('HTTP '+response.status);return await response.arrayBuffer();}catch(e){last=e;if(c.abort.signal.aborted)throw e;await sleep(300*(i+1));}}throw last;}
