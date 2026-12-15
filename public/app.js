@@ -7,9 +7,24 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const fmt=s=>{s=Math.max(0,Math.floor(s||0));return (Math.floor(s/60))+':'+String(s%60).padStart(2,'0');};
 const urlCode=new URLSearchParams(location.search).get('room');if(urlCode)$('roomCode').value=urlCode;
 $('name').value=localStorage.getItem('insync-name')||'';
+const hostStorageKey='insync-host-session-v1';
+let savedHostSession=null;
+try{savedHostSession=localStorage.getItem(hostStorageKey);}catch{}
+function renderHostAccess(){
+  const remembered=!!savedHostSession;
+  $('hostKeyFields').hidden=remembered;
+  $('rememberedHost').hidden=!remembered;
+}
+function forgetHost(){
+  savedHostSession=null;
+  try{localStorage.removeItem(hostStorageKey);}catch{}
+  renderHostAccess();
+}
+$('forgetHost').onclick=forgetHost;
+renderHostAccess();
 async function api(action,data={},code=session?.code,auth=session?.token){const res=await fetch(appUrl('api/'+(code?code+'/':'')+action),{method:'POST',headers:{'Content-Type':'application/json',...(auth?{'X-Room-Token':auth}:{})},body:JSON.stringify(data)});const out=await res.json();if(!res.ok)throw Object.assign(Error(out.error||'Request failed'),{status:res.status});return out;}
 function showError(message){$('roomError').textContent=message||'';}
-async function enter(create){try{$('entryError').textContent='';const name=$('name').value.trim()||'Viewer';localStorage.setItem('insync-name',name);const code=$('roomCode').value.trim().toUpperCase();if(!create&&!code)throw Error('Enter a room code');const result=await api(create?'create':'join',{name,...(create?{hostKey:$('hostKey').value}:{})},create?null:code,null);session={code:result.code,token:result.token};sessionStorage.setItem('insync-session',JSON.stringify(session));history.replaceState(null,'','?room='+session.code);openRoom(result.state);}catch(e){$('entryError').textContent=e.message;}}
+async function enter(create){try{$('entryError').textContent='';const name=$('name').value.trim()||'Viewer';localStorage.setItem('insync-name',name);const code=$('roomCode').value.trim().toUpperCase();if(!create&&!code)throw Error('Enter a room code');const result=await api(create?'create':'join',{name,...(create?(savedHostSession?{hostSession:savedHostSession}:{hostKey:$('hostKey').value,rememberHost:$('rememberHost').checked}):{})},create?null:code,null);if(create){$('hostKey').value='';if(result.hostSession){savedHostSession=result.hostSession;try{localStorage.setItem(hostStorageKey,savedHostSession);}catch{}renderHostAccess();}}session={code:result.code,token:result.token};sessionStorage.setItem('insync-session',JSON.stringify(session));history.replaceState(null,'','?room='+session.code);openRoom(result.state);}catch(e){if(create&&savedHostSession&&e.status===403){forgetHost();$('hostKey').focus();}$('entryError').textContent=e.message;}}
 function openRoom(s){stopped=false;$('welcome').hidden=true;$('room').hidden=false;clockOffset=s.now-Date.now();accept(s);if(!polling)poll();}
 $('create').onclick=()=>enter(true);$('join').onclick=()=>enter(false);
 $('copy').onclick=async()=>{const link=appUrl('?room='+session.code);try{await navigator.clipboard.writeText(link);$('copy').textContent='Link copied';setTimeout(()=>$('copy').textContent='Copy invite link',1500);}catch{prompt('Copy this invite link:',link);}};

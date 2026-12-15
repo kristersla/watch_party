@@ -53,3 +53,7 @@ The server allows four rooms and one simultaneous upload/conversion, with a 10 G
 ## Upload quality
 
 The host can select 720p (3 Mbps video peak target), 1080p (5 Mbps), or 1440p (10 Mbps) before uploading. The default is 720p. Output fits within the chosen dimensions without intentionally upscaling smaller sources, and is shared by all viewers. These are VBV peak targets, not guaranteed network throughput limits. Higher resolutions can take longer and may exceed the service memory budget for some source formats. Test on your hardware before screening. The smoke script accepts SMOKE_QUALITY=1080p or SMOKE_QUALITY=1440p to exercise actual high-resolution output using a short synthetic fixture.
+
+## Remembered host access
+
+Hosts can opt in to remember a browser for seven days. The browser stores a signed, expiring credential in origin-scoped local storage, not the original host key. It only grants room creation; each room still has its own token. Use Forget to clear the browser's copy; rotating WATCHPARTY_HOST_KEY invalidates all remembered credentials. Treat the signed credential as a secret. Use the private SSH tunnel or HTTPS for host authentication, since HTTP does not protect credentials in transit. Avoid enabling remembered access on shared computers.

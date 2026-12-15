@@ -1,5 +1,5 @@
 import http from 'node:http';
-import {randomBytes,timingSafeEqual,createHash} from 'node:crypto';
+import {randomBytes,timingSafeEqual,createHash,createHmac} from 'node:crypto';
 import {createReadStream,createWriteStream} from 'node:fs';
 import {mkdir,readFile,stat,rm,readdir} from 'node:fs/promises';
 import {pipeline} from 'node:stream/promises';
@@ -14,6 +14,19 @@ const hostKey=process.env.WATCHPARTY_HOST_KEY;
 if(!hostKey || hostKey.length<16) throw Error('Set WATCHPARTY_HOST_KEY to a secret of at least 16 characters');
 const keyHash=value=>createHash('sha256').update(value).digest();
 const validKey=value=>typeof value==='string' && timingSafeEqual(keyHash(value),keyHash(hostKey));
+const HOST_SESSION_TTL=7*24*60*60*1000;
+const signHostSession=payload=>createHmac('sha256',hostKey).update('watchparty-host-session-v1:'+payload).digest('hex');
+function issueHostSession(){
+  const payload=(Date.now()+HOST_SESSION_TTL)+'.'+randomBytes(16).toString('hex');
+  return payload+'.'+signHostSession(payload);
+}
+function validHostSession(value){
+  if(typeof value!=='string'||!/^\d{13}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(value))return false;
+  const [expires,nonce,signature]=value.split('.');
+  const now=Date.now(),until=Number(expires);
+  if(until<=now||until>now+HOST_SESSION_TTL)return false;
+  return timingSafeEqual(Buffer.from(signature,'hex'),Buffer.from(signHostSession(expires+'.'+nonce),'hex'));
+}
 await mkdir(data,{recursive:true,mode:0o700});
 // Rooms are held in memory; directories from earlier runs cannot be resumed.
 // Use a dedicated DATA_DIR for each running instance.
@@ -46,7 +59,7 @@ async function sendFile(res,file){let s;try{s=await stat(file);}catch{throw fail
 const server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');const parts=url.pathname.split('/').filter(Boolean);if(req.method==='GET'&&parts[0]!=='api'&&parts[0]!=='media'){const file=parts[0]==='app.js'?'app.js':parts[0]==='style.css'?'style.css':'index.html';return await sendFile(res,path.join(root,'public',file));}
 if(req.method==='GET'&&parts[0]==='media'&&parts.length===4){const [,code,id,file]=parts;const r=rooms.get(code);if(!r||!r.members.has(req.headers['x-room-token'])||r.video?.id!==id||!/^init\.mp4$|^seg\d{5,}\.m4s$/.test(file))throw fail(404,'Video not found');return await sendFile(res,path.join(data,code,id,file));}
 if(req.method!=='POST'||parts[0]!=='api')throw fail(404,'Not found');
-if(parts[1]==='create'){const b=await body(req);if(!validKey(b.hostKey))throw fail(403,'Invalid host access key');if(rooms.size>=MAX_ROOMS)throw fail(409,'Room limit reached');let code;do{code=randomBytes(5).toString('hex').toUpperCase();}while(rooms.has(code));const id=token(),r={code,host:id,members:new Map([[id,member(b.name,id)]]),video:null,phase:'idle',position:0,startAt:0,rev:0,wantPlay:false,processing:false,deleting:false,lastActive:Date.now(),error:null};rooms.set(code,r);return json(res,200,{code,token:id,state:snapshot(r,id)});}
+if(parts[1]==='create'){const b=await body(req);const keyAuthorized=validKey(b.hostKey);if(!keyAuthorized&&!validHostSession(b.hostSession))throw fail(403,'Invalid or expired host access. Enter your host key.');if(rooms.size>=MAX_ROOMS)throw fail(409,'Room limit reached');let code;do{code=randomBytes(5).toString('hex').toUpperCase();}while(rooms.has(code));const id=token(),r={code,host:id,members:new Map([[id,member(b.name,id)]]),video:null,phase:'idle',position:0,startAt:0,rev:0,wantPlay:false,processing:false,deleting:false,lastActive:Date.now(),error:null};rooms.set(code,r);return json(res,200,{code,token:id,state:snapshot(r,id),...(keyAuthorized&&b.rememberHost===true?{hostSession:issueHostSession()}: {})});}
 const r=rooms.get(parts[1]?.toUpperCase());if(!r)throw fail(404,'Room not found');const action=parts[2];if(action==='join'){const b=await body(req);if(r.members.size>=30)throw fail(409,'Room is full');const id=token();r.lastActive=Date.now();r.members.set(id,member(b.name,id));if(r.wantPlay&&r.phase==='playing')freeze(r);return json(res,200,{code:r.code,token:id,state:snapshot(r,id)});}
 const id=req.headers['x-room-token'];let p=r.members.get(id);if(!p&&id===r.host){p=member('Host',id);r.members.set(id,p);}if(!p)throw fail(401,'Session expired. Rejoin the room.');p.last=Date.now();r.lastActive=p.last;if(action==='upload'){if(id!==r.host)throw fail(403,'Host only');await upload(req,r);return json(res,200,{state:snapshot(r,id)});}
 const b=await body(req);

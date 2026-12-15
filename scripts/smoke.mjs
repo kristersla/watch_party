@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/promises';
@@ -78,7 +79,17 @@ try {
   check('previous-run movie cleanup');
   await expect('/api/create', { data: { name: 'Stranger', hostKey: 'wrong' } }, 403);
   check('incorrect host key rejected');
-  const host = await expect('/api/create', { data: { name: 'Host', hostKey: key } }, 200);
+  const host = await expect('/api/create', { data: { name: 'Host', hostKey: key, rememberHost: true } }, 200);
+  assert.ok(host.hostSession);
+  const tampered=host.hostSession.slice(0,-1)+(host.hostSession.endsWith('0')?'1':'0');
+  await expect('/api/create', {data:{name:'Tampered',hostSession:tampered}},403);
+  const expiredPayload=(Date.now()-1000)+'.'+'a'.repeat(32);
+  const expired=expiredPayload+'.'+createHmac('sha256',key).update('watchparty-host-session-v1:'+expiredPayload).digest('hex');
+  await expect('/api/create', {data:{name:'Expired',hostSession:expired}},403);
+  const remembered=await expect('/api/create', {data:{name:'Remembered host',hostSession:host.hostSession}},200);
+  assert.equal(remembered.state.host,true);
+  assert.equal(remembered.hostSession,undefined);
+  check('remembered host access works, tampered and expired credentials rejected');
   const api = '/api/' + host.code + '/';
   const bytes = await readFile(fixture);
   await expect(api + 'upload', { token: host.token, bytes, uploadQuality: 'invalid' }, 400);
