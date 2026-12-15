@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {youtubeId,validYoutubeDuration} from '../youtube.mjs';
-import {status,reconcile,transition} from '../sync.mjs';
+import {status,reconcile,transition,youtubeOffset} from '../sync.mjs';
 const id='M7lc1UVf-VE';
 test('parses only recognized YouTube video URLs',()=>{
   for(const url of ['https://www.youtube.com/watch?v='+id+'&t=30','https://youtu.be/'+id+'?si=abc','https://m.youtube.com/shorts/'+id,'https://youtube.com/embed/'+id])assert.equal(youtubeId(url),id);
@@ -40,4 +40,19 @@ test('YouTube reports a hidden player and waits until visible again',()=>{
   assert.equal(status(r,guest,now),'Player not visible');
   reconcile(r,now);assert.equal(r.phase,'buffering');
   guest.report.viewHidden=false;reconcile(r,now);assert.equal(r.phase,'playing');
+});
+
+test('YouTube readiness rejects viewers half a second out of position',()=>{
+  const now=10000,r=room(now),guest=r.members.get('guest');
+  guest.report.time=.65;assert.equal(status(r,guest,now),'Synchronizing');
+  reconcile(r,now);assert.equal(r.phase,'buffering');
+  guest.report.time=.25;reconcile(r,now);assert.equal(r.phase,'playing');
+});
+test('YouTube offsets compare timestamps at sample time, not heartbeat age',()=>{
+  const now=10000,r=room(now);reconcile(r,now);
+  const t=r.startAt+4000,p=r.members.get('guest');
+  p.last=t-500;p.report={...p.report,rev:r.rev,sampledAt:t-600,time:3.4};
+  assert.ok(Math.abs(youtubeOffset(r,p,t))<.001);
+  assert.equal(status(r,p,t),'Ready');
+  p.report.time=1.8;assert.equal(status(r,p,t),'Synchronizing');
 });

@@ -3,6 +3,17 @@ export const LOW_BUFFER = 3;
 export const STALE = 3000;
 export const EXPIRE = 10000;
 export const START_DELAY = 1200;
+export const YOUTUBE_READY_TOLERANCE = .5;
+export const YOUTUBE_PLAY_TOLERANCE = 1.15;
+// Compare a reported position against the room clock at the time it was sampled,
+// rather than treating an old heartbeat as a current playback position.
+export function youtubeOffset(r,p,now=Date.now()){
+  const s=p.report;
+  if(!s||s.rev!==r.rev||s.source!==r.video?.id||!Number.isFinite(s.time))return null;
+  if(now-p.last>STALE)return null;
+  const sampled=Number.isFinite(s.sampledAt)?Math.max(p.last-1000,Math.min(p.last,s.sampledAt)):p.last;
+  return s.time-position(r,sampled);
+}
 export function position(r, now = Date.now()) {
   return Math.min(r.video?.duration ?? 0, r.position + (r.phase === 'playing' ? Math.max(0, now-r.startAt)/1000 : 0));
 }
@@ -22,7 +33,8 @@ export function status(r, p, now = Date.now()) {
   const target = position(r, now);
   if(r.video.kind==='youtube'){
     if(!r.video.duration||s.stalled)return 'Buffering';
-    if(Math.abs(s.time-target)>(r.phase==='playing'?3:1.5))return 'Synchronizing';
+    const offset=youtubeOffset(r,p,now);
+    if(offset===null||Math.abs(offset)>(r.phase==='playing'?YOUTUBE_PLAY_TOLERANCE:YOUTUBE_READY_TOLERANCE))return 'Synchronizing';
     return 'Ready';
   }
   const needed = Math.min(r.phase === 'playing' ? LOW_BUFFER : START_BUFFER, Math.max(0, r.video.duration - target));

@@ -9,7 +9,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {youtubeId,validYoutubeDuration} from './youtube.mjs';
-import {position,transition,freeze,status,reconcile,START_BUFFER,LOW_BUFFER} from './sync.mjs';
+import {position,transition,freeze,status,reconcile,START_BUFFER,LOW_BUFFER,youtubeOffset} from './sync.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const data=path.join(path.resolve(process.env.DATA_DIR||path.join(root,'data')),'rooms');
 const hostKey=process.env.WATCHPARTY_HOST_KEY;
@@ -53,7 +53,7 @@ const json=(res,code,obj)=>{res.writeHead(code,{'Content-Type':'application/json
 const fail=(code,message)=>Object.assign(new Error(message),{code});
 async function body(req){let s='';for await(const chunk of req){s+=chunk;if(s.length>16384)throw fail(413,'Request too large');}try{return JSON.parse(s||'{}');}catch{throw fail(400,'Invalid JSON');}}
 function member(name,id){return {id,name:String(name||'Viewer').trim().slice(0,36)||'Viewer',last:Date.now(),report:null};}
-function snapshot(r,id){const now=Date.now();return {code:r.code,host:id===r.host,phase:r.phase,position:r.position,startAt:r.startAt,rev:r.rev,wantPlay:r.wantPlay,video:r.video,processing:r.processing,progress:r.progress??null,error:r.error,now,bufferTarget:r.video?.kind==='youtube'?null:START_BUFFER,lowBuffer:r.video?.kind==='youtube'?null:LOW_BUFFER,members:[...r.members.values()].map(p=>({name:p.name,host:p.id===r.host,you:p.id===id,status:r.video?status(r,p,now):'Connected',ahead:p.report?.ahead||0}))};}
+function snapshot(r,id){const now=Date.now();return {code:r.code,host:id===r.host,phase:r.phase,position:r.position,startAt:r.startAt,rev:r.rev,wantPlay:r.wantPlay,video:r.video,processing:r.processing,progress:r.progress??null,error:r.error,now,bufferTarget:r.video?.kind==='youtube'?null:START_BUFFER,lowBuffer:r.video?.kind==='youtube'?null:LOW_BUFFER,members:[...r.members.values()].map(p=>({name:p.name,host:p.id===r.host,you:p.id===id,status:r.video?status(r,p,now):'Connected',ahead:p.report?.ahead||0,offset:r.video?.kind==='youtube'?youtubeOffset(r,p,now):null}))};}
 async function probeInput(input){
   const common=['-v','error','-protocol_whitelist','file,pipe'];
   try{
@@ -225,7 +225,7 @@ if(action==='delete-video'){
   }finally{r.deleting=false;}
   return json(res,200,snapshot(r,id));
 }
-if(action==='heartbeat'){if(b.report&&typeof b.report==='object'){const s=b.report;p.report={rev:s.rev,source:s.source,enabled:s.enabled===true,stalled:s.stalled===true,viewHidden:s.viewHidden===true,error:s.error===true,time:Number.isFinite(s.time)?s.time:0,ahead:Number.isFinite(s.ahead)?Math.max(0,Math.min(120,s.ahead)):0};}reconcile(r);return json(res,200,snapshot(r,id));}
+if(action==='heartbeat'){if(b.report&&typeof b.report==='object'){const s=b.report;p.report={rev:s.rev,source:s.source,enabled:s.enabled===true,stalled:s.stalled===true,viewHidden:s.viewHidden===true,error:s.error===true,sampledAt:Number.isFinite(s.sampledAt)?s.sampledAt:p.last,time:Number.isFinite(s.time)?s.time:0,ahead:Number.isFinite(s.ahead)?Math.max(0,Math.min(120,s.ahead)):0};}reconcile(r);return json(res,200,snapshot(r,id));}
 if(action==='leave'){r.members.delete(id);reconcile(r);return json(res,200,{});}
 if(action==='control'){if(id!==r.host)throw fail(403,'Host only');if(r.processing||r.deleting)throw fail(409,'Video is being processed');if(!r.video)throw fail(409,'Add a video first');if(!r.video.duration)throw fail(409,'Wait for video metadata');if(b.source!==undefined&&b.source!==r.video.id)throw fail(409,'Video changed');if(b.action==='play'){r.wantPlay=true;transition(r,'buffering',position(r)>=r.video.duration-.04?0:position(r));}else if(b.action==='pause'){r.wantPlay=false;transition(r,'paused',position(r));}else if(b.action==='seek'&&Number.isFinite(b.time)){transition(r,r.wantPlay?'buffering':'paused',Math.max(0,Math.min(r.video.duration,b.time)));}else throw fail(400,'Invalid control');return json(res,200,snapshot(r,id));}throw fail(404,'Not found');}catch(e){if(!res.headersSent)json(res,Number.isInteger(e.code)?e.code:500,{error:e.code?e.message:'Server error'});else res.end();if(!e.code)console.error(e);}});
 setInterval(()=>{for(const r of rooms.values())reconcile(r);},200).unref();setInterval(()=>{
