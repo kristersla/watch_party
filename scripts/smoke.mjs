@@ -14,17 +14,22 @@ const dir = await mkdtemp(path.join(tmpdir(), 'watchparty-smoke-'));
 const port = '3101';
 const base = 'http://127.0.0.1:' + port;
 const key = 'isolated-smoke-test-key-only';
+const quality = process.env.SMOKE_QUALITY || '720p';
+assert.ok(['720p','1080p','1440p'].includes(quality));
+const highRes = quality !== '720p';
+const dimensions = quality === '1440p' ? '2560x1440' : quality === '1080p' ? '1920x1080' : '320x180';
+const fixtureDuration = highRes ? 5 : 24;
 let server, exited, logs = '';
 const check = (name) => console.log('PASS: ' + name);
 const absent = async file => {
   await assert.rejects(stat(file), { code: 'ENOENT' });
 };
-async function request(route, { method = 'POST', token, data, bytes } = {}) {
+async function request(route, { method = 'POST', token, data, bytes, uploadQuality } = {}) {
   const response = await fetch(base + route, {
     method,
     headers: {
       ...(token ? { 'X-Room-Token': token } : {}),
-      ...(bytes ? { 'X-Filename': 'smoke.mp4' } : data !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(bytes ? { 'X-Filename': 'smoke.mp4', 'X-Video-Quality': uploadQuality || quality } : data !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: bytes ?? (data === undefined ? undefined : JSON.stringify(data)),
     signal: AbortSignal.timeout(180000),
@@ -45,9 +50,9 @@ try {
   await writeFile(path.join(stale, 'old-video'), 'test');
   const fixture = path.join(dir, 'fixture.mp4');
   await exec('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y',
-    '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=10',
+    '-f', 'lavfi', '-i', 'testsrc=size='+dimensions+':rate='+(highRes?24:10),
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
-    '-t', '24', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p',
+    '-t', String(fixtureDuration), '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', fixture], { timeout: 60000 });
   check('synthetic video and audio generated');
   server = spawn(process.execPath, ['server.mjs'], {
@@ -76,10 +81,13 @@ try {
   const host = await expect('/api/create', { data: { name: 'Host', hostKey: key } }, 200);
   const api = '/api/' + host.code + '/';
   const bytes = await readFile(fixture);
+  await expect(api + 'upload', { token: host.token, bytes, uploadQuality: 'invalid' }, 400);
+  check('invalid upload quality rejected');
   const upload = await expect(api + 'upload', { token: host.token, bytes }, 200);
   assert.ok(upload.state.video);
-  assert.ok(upload.state.video.duration >= 23);
-  assert.ok(upload.state.video.segments.length >= 5);
+  assert.ok(upload.state.video.duration >= fixtureDuration-1);
+  assert.ok(upload.state.video.segments.length >= (highRes?1:5));
+  assert.equal(upload.state.video.quality, quality);
   const video = upload.state.video;
   const videoDir = path.join(storage, 'rooms', host.code, video.id);
   await absent(path.join(videoDir, 'source'));
@@ -97,6 +105,11 @@ try {
   const segment = await expect(media + video.segments[0].file, { method: 'GET', token: guest.token }, 200);
   assert.ok(segment.length > 0);
   check('media requires room token and delivers actual chunks');
+  const probeFile=path.join(dir,'probe.mp4');
+  await writeFile(probeFile,Buffer.concat([init,segment]));
+  const {stdout}=await exec('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0:s=x',probeFile],{timeout:30000});
+  assert.equal(stdout.trim(),dimensions);
+  check('actual encoded dimensions verified: '+dimensions);
   const deleted = await expect(api + 'delete-video', { token: host.token, data: {} }, 200);
   assert.equal(deleted.video, null);
   await absent(videoDir);
