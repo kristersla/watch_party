@@ -54,10 +54,20 @@ async function body(req){let s='';for await(const chunk of req){s+=chunk;if(s.le
 function member(name,id){return {id,name:String(name||'Viewer').trim().slice(0,36)||'Viewer',last:Date.now(),report:null};}
 function snapshot(r,id){const now=Date.now();return {code:r.code,host:id===r.host,phase:r.phase,position:r.position,startAt:r.startAt,rev:r.rev,wantPlay:r.wantPlay,video:r.video,processing:r.processing,progress:r.progress??null,error:r.error,now,bufferTarget:START_BUFFER,lowBuffer:LOW_BUFFER,members:[...r.members.values()].map(p=>({name:p.name,host:p.id===r.host,you:p.id===id,status:r.video?status(r,p,now):'Connected',ahead:p.report?.ahead||0}))};}
 async function probeInput(input){
+  const common=['-v','error','-protocol_whitelist','file,pipe'];
   try{
-    const {stdout}=await execFileAsync('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-show_entries','format=duration,format_name,bit_rate,start_time:stream=codec_type,codec_name,codec_tag_string,profile,pix_fmt,width,height,level,channels,start_time,bit_rate,sample_aspect_ratio,avg_frame_rate,field_order:stream_tags=rotate:stream_side_data=rotation','-of','json',input],{timeout:30000,maxBuffer:65536});
+    const {stdout}=await execFileAsync('ffprobe',[...common,'-show_streams','-show_format','-of','json',input],{timeout:30000,maxBuffer:1024*1024});
     return JSON.parse(stdout);
-  }catch{return null;}
+  }catch(e){
+    console.warn('Detailed FFprobe inspection failed:',String(e.stderr||e.message).slice(0,1000));
+    try{
+      const {stdout}=await execFileAsync('ffprobe',[...common,'-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',input],{timeout:30000,maxBuffer:16384});
+      return {format:{duration:stdout.trim()}};
+    }catch(error){
+      console.warn('FFprobe duration inspection failed:',String(error.stderr||error.message).slice(0,1000));
+      return null;
+    }
+  }
 }
 function canCopy(probe,preset,total){
   if(!probe||!total||!probe.format?.format_name?.split(',').includes('mp4'))return false;
