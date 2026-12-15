@@ -94,7 +94,24 @@ try {
   const bytes = await readFile(fixture);
   await expect(api + 'upload', { token: host.token, bytes, uploadQuality: 'invalid' }, 400);
   check('invalid upload quality rejected');
-  const upload = await expect(api + 'upload', { token: host.token, bytes }, 200);
+  let uploadDone=false;
+  const uploadTask=expect(api+'upload',{token:host.token,bytes},200).finally(()=>{uploadDone=true;});
+  uploadTask.catch(()=>{});
+  let sawEncoding=false;
+  while(!uploadDone){
+    const snapshot=await expect(api+'heartbeat',{token:host.token,data:{}},200);
+    if(snapshot.progress?.stage==='encoding'){
+      sawEncoding=true;
+      assert.ok(snapshot.progress.totalSeconds>=fixtureDuration-1);
+      assert.ok(snapshot.progress.percent>=0&&snapshot.progress.percent<=99);
+      assert.ok(snapshot.progress.etaSeconds===null||snapshot.progress.etaSeconds>=0);
+    }
+    await sleep(50);
+  }
+  const upload=await uploadTask;
+  assert.equal(upload.state.progress,null);
+  if(highRes)assert.ok(sawEncoding,'encoding progress was not reported');
+  check('upload progress clears after completion'+(sawEncoding?' and encoding progress was observed':''));
   assert.ok(upload.state.video);
   assert.ok(upload.state.video.duration >= fixtureDuration-1);
   assert.ok(upload.state.video.segments.length >= (highRes?1:5));

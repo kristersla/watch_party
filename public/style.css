@@ -3,3 +3,25 @@
 .video-info{flex-wrap:wrap}.video-info>div{flex:1 1 200px}.quality-control{display:grid;gap:4px;font-size:12px;color:var(--muted)}.quality-control select{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px}.quality-control select:disabled{opacity:.5}
 
 .host-key-fields{display:grid;gap:12px}.remember-host{display:flex;align-items:center;gap:8px}.remember-host input[type=checkbox]{width:auto;margin:0;accent-color:var(--accent)}.remembered-host{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--accent);font-size:12px}.remembered-host button{padding:5px 9px;font-size:12px}
+
+/* Neutral, player-first layout. */
+:root{--bg:#101012;--panel:#18181b;--line:#303035;--fg:#f4f4f5;--muted:#a1a1aa;--accent:#d4e4cc}
+body{background:var(--bg);font-size:14px}
+header,main{max-width:1480px;padding:20px 32px}
+header{border-bottom:1px solid var(--line)}
+.brand{font-size:22px;letter-spacing:-.7px}.mark{background:var(--accent);border-radius:5px;padding:3px 7px;font-size:13px}.brand .accent{color:inherit}
+.tag{letter-spacing:0;font-weight:400;font-size:13px}
+.welcome{margin:8vh auto 50px;max-width:440px}.welcome h1{font-size:clamp(32px,5vw,44px);font-weight:650;letter-spacing:-.045em;line-height:1.15;margin:0 0 10px}.welcome>p{font-size:14px;margin-bottom:24px}
+.entry{max-width:400px;border-radius:8px;gap:12px;padding:24px}.entry .primary{display:block}
+input:not([type=range]):not([type=checkbox]){background:#101012;border-color:var(--line);border-radius:6px;padding:10px}
+button{border-color:var(--line);background:#222226;border-radius:6px;padding:8px 12px;font-weight:500}.primary{background:#e5e7eb;color:#171719;border-color:#e5e7eb}
+.roomhead{margin:8px 0 18px}.roomhead h2{font-size:26px;letter-spacing:-.6px;font-weight:600;margin:0}
+.layout{grid-template-columns:minmax(0,1fr) 270px;gap:24px}
+.player{border-radius:6px 6px 0 0;background:#000}.empty{background:#09090b}.emptyicon{border:0;font-size:32px;color:#a1a1aa}.empty h3,.overlay h3{font-size:18px;font-weight:600}.empty p,.overlay p{color:var(--muted)}
+.controls{border-radius:0 0 6px 6px;padding:12px}.controlrow,.buttons,.player-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.player-actions{justify-content:flex-end}.buttons{flex:1}
+.panel{padding:14px;border:0;background:transparent;border-radius:0;border-bottom:1px solid var(--line)}.panelhead h3{font-size:14px;font-weight:600}.count,.avatar{background:#2b2b30;color:var(--fg)}.member{margin-top:14px}.invite{border:0;border-radius:0;padding:12px 14px}.invite span{letter-spacing:0;font-size:12px}.tiny-dot{background:#9eb98e}
+.meter{background:#303035}.meter div{background:#a5b99c}.quality-control select{border-radius:6px;background:#1a1a1d}
+.volume-control{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.volume-control input{width:80px;accent-color:var(--fg);margin:0}.volume-control #volumeValue{min-width:32px;text-align:right;font-variant-numeric:tabular-nums}
+.upload-progress{margin-top:18px;padding:12px 0;border-top:1px solid var(--line)}.progress-heading{display:flex;justify-content:space-between;font-size:13px}.progress-heading strong{font-weight:500}.progress-heading span{font-variant-numeric:tabular-nums}.upload-progress progress{width:100%;height:8px;accent-color:#c3d6b8;display:block;margin:10px 0}.upload-progress p{font-size:12px;color:var(--muted);margin:0}
+.player-frame:fullscreen,.player-frame:-webkit-full-screen,.player-frame.expanded{width:100%;height:100%;display:flex;flex-direction:column;background:#000}.player-frame.expanded{position:fixed;inset:0;z-index:1000}.player-frame:fullscreen .player,.player-frame:-webkit-full-screen .player,.player-frame.expanded .player{flex:1;min-height:0;aspect-ratio:auto;border:0;border-radius:0}.player-frame:fullscreen .controls,.player-frame:-webkit-full-screen .controls,.player-frame.expanded .controls{flex:none;border:0;border-radius:0;background:#111114}
+@media(max-width:850px){header,main{padding:16px}.layout{grid-template-columns:1fr;gap:16px}.roomhead h2{font-size:22px}.controls{padding:9px}.controlrow{gap:8px}.buttons,.player-actions{gap:6px}.volume-control input{width:65px}.panel{padding:12px 0}.invite{padding:12px 0}}

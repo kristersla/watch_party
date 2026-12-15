@@ -4,7 +4,8 @@ import {createReadStream,createWriteStream} from 'node:fs';
 import {mkdir,readFile,stat,rm,readdir} from 'node:fs/promises';
 import {pipeline} from 'node:stream/promises';
 import {Transform} from 'node:stream';
-import {spawn} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {position,transition,freeze,status,reconcile,START_BUFFER,LOW_BUFFER} from './sync.mjs';
@@ -42,6 +43,7 @@ const QUALITY_PRESETS = new Map([
   ['1080p', {width:1920,height:1080,maxrate:'5M',bufsize:'10M'}],
   ['1440p', {width:2560,height:1440,maxrate:'10M',bufsize:'20M'}],
 ]);
+const execFileAsync=promisify(execFile);
 const MAX_ROOMS=4;
 const MAX_DURATION=3*60*60;
 const ROOM_IDLE=60*60*1000;
@@ -50,10 +52,44 @@ const json=(res,code,obj)=>{res.writeHead(code,{'Content-Type':'application/json
 const fail=(code,message)=>Object.assign(new Error(message),{code});
 async function body(req){let s='';for await(const chunk of req){s+=chunk;if(s.length>16384)throw fail(413,'Request too large');}try{return JSON.parse(s||'{}');}catch{throw fail(400,'Invalid JSON');}}
 function member(name,id){return {id,name:String(name||'Viewer').trim().slice(0,36)||'Viewer',last:Date.now(),report:null};}
-function snapshot(r,id){const now=Date.now();return {code:r.code,host:id===r.host,phase:r.phase,position:r.position,startAt:r.startAt,rev:r.rev,wantPlay:r.wantPlay,video:r.video,processing:r.processing,error:r.error,now,bufferTarget:START_BUFFER,lowBuffer:LOW_BUFFER,members:[...r.members.values()].map(p=>({name:p.name,host:p.id===r.host,you:p.id===id,status:r.video?status(r,p,now):'Connected',ahead:p.report?.ahead||0}))};}
-function ffmpeg(args){return new Promise((resolve,reject)=>{const p=spawn('ffmpeg',args,{stdio:['ignore','ignore','pipe'],timeout:4*60*60*1000});let err='';p.stderr.on('data',d=>{err=(err+d).slice(-2000);});p.on('error',reject);p.on('close',code=>code===0?resolve():reject(new Error(err||'FFmpeg conversion failed')));});}
+function snapshot(r,id){const now=Date.now();return {code:r.code,host:id===r.host,phase:r.phase,position:r.position,startAt:r.startAt,rev:r.rev,wantPlay:r.wantPlay,video:r.video,processing:r.processing,progress:r.progress??null,error:r.error,now,bufferTarget:START_BUFFER,lowBuffer:LOW_BUFFER,members:[...r.members.values()].map(p=>({name:p.name,host:p.id===r.host,you:p.id===id,status:r.video?status(r,p,now):'Connected',ahead:p.report?.ahead||0}))};}
+async function probeDuration(input){
+  try{
+    const {stdout}=await execFileAsync('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',input],{timeout:30000,maxBuffer:16384});
+    const seconds=Number(stdout.trim());
+    return Number.isFinite(seconds)&&seconds>0?seconds:null;
+  }catch{return null;}
+}
+function ffmpeg(args,onProgress){
+  return new Promise((resolve,reject)=>{
+    const p=spawn('ffmpeg',['-nostdin','-nostats','-progress','pipe:1',...args],{stdio:['ignore','pipe','pipe'],timeout:4*60*60*1000});
+    let err='',pending='',fields={};
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data',chunk=>{
+      pending+=chunk;
+      let newline;
+      while((newline=pending.indexOf('\n'))!==-1){
+        const line=pending.slice(0,newline).trim();pending=pending.slice(newline+1);
+        const eq=line.indexOf('=');if(eq<0)continue;
+        fields[line.slice(0,eq)]=line.slice(eq+1);
+        if(line.startsWith('progress=')){
+          // FFmpeg 4.2 reports out_time_ms in microseconds, despite the name.
+          const seconds=Number(fields.out_time_us??fields.out_time_ms)/1000000;
+          const speed=Number.parseFloat(fields.speed);
+          onProgress({seconds:Number.isFinite(seconds)?Math.max(0,seconds):null,speed:Number.isFinite(speed)&&speed>0?speed:null});
+          fields={};
+        }
+      }
+    });
+    p.stderr.on('data',d=>{err=(err+d).slice(-2000);});
+    p.on('error',reject);p.on('close',code=>code===0?resolve():reject(new Error(err||'FFmpeg conversion failed')));
+  });
+}
 function codecs(b){const i=b.indexOf(Buffer.from('avcC'));if(i<0)throw Error('Missing H.264 configuration');const video='avc1.'+b.subarray(i+5,i+8).toString('hex');return video+(b.includes(Buffer.from('mp4a'))?', mp4a.40.2':'');}
-async function upload(req,r){const quality=req.headers['x-video-quality']??'720p';const preset=QUALITY_PRESETS.get(quality);if(!preset)throw fail(400,'Unsupported video quality');const factor=`min(1,min(${preset.width}/iw,${preset.height}/ih))`;const scale=`scale=w='max(2,trunc(iw*${factor}/2)*2)':h='max(2,trunc(ih*${factor}/2)*2)'`;if(r.processing||r.deleting||uploadInProgress)throw fail(409,'Another video is being processed. Try again later.');if(Number(req.headers['content-length'])>limit)throw fail(413,'Maximum upload is 10 GiB');uploadInProgress=true;r.processing=true;r.error=null;const id=token().slice(0,16),dir=path.join(data,r.code,id),input=path.join(dir,'source');try{await mkdir(dir,{recursive:true});let bytes=0;await pipeline(req,new Transform({transform(chunk,_,cb){bytes+=chunk.length;cb(bytes>limit?fail(413,'Maximum upload is 10 GiB'):null,chunk);}}),createWriteStream(input));if(!bytes)throw Error('Empty video');await ffmpeg(['-hide_banner','-loglevel','error','-y','-protocol_whitelist','file,pipe','-threads','1','-filter_threads','1','-i',input,'-map','0:v:0','-map','0:a:0?','-vf',scale,'-t',String(MAX_DURATION+1),'-c:v','libx264','-threads','1','-preset','veryfast','-crf','23','-maxrate',preset.maxrate,'-bufsize',preset.bufsize,'-pix_fmt','yuv420p','-sc_threshold','0','-force_key_frames','expr:gte(t,n_forced*4)','-c:a','aac','-b:a','128k','-ac','2','-f','hls','-hls_time','4','-hls_playlist_type','vod','-hls_segment_type','fmp4','-hls_flags','independent_segments','-hls_fmp4_init_filename','init.mp4','-hls_segment_filename',path.join(dir,'seg%05d.m4s'),path.join(dir,'index.m3u8')]);const playlist=await readFile(path.join(dir,'index.m3u8'),'utf8');let duration=0;const segments=[];for(const m of playlist.matchAll(/#EXTINF:([\d.]+),[^\n]*\n([^\n#]+)/g)){const d=Number(m[1]);segments.push({start:duration,duration:d,file:m[2].trim()});duration+=d;}if(!segments.length)throw Error('No playable segments');if(duration>MAX_DURATION+.1)throw Error('Video exceeds the three-hour limit');const old=r.video?.id;r.video={id,quality,name:decodeURIComponent(String(req.headers['x-filename']||'Video')).slice(0,180),duration,segments,codecs:codecs(await readFile(path.join(dir,'init.mp4')))};r.wantPlay=false;transition(r,'paused',0);if(old)await rm(path.join(data,r.code,old),{recursive:true,force:true});}catch(e){r.error=e.code===413?'Maximum upload is 10 GiB':e.message==='Video exceeds the three-hour limit'?e.message:'Could not prepare this video. Check the file format and FFmpeg installation.';await rm(dir,{recursive:true,force:true});console.error(e.message);throw fail(e.code||422,r.error);}finally{try{await rm(input,{force:true});}finally{r.processing=false;uploadInProgress=false;r.lastActive=Date.now();}}}
+async function upload(req,r){const quality=req.headers['x-video-quality']??'720p';const preset=QUALITY_PRESETS.get(quality);if(!preset)throw fail(400,'Unsupported video quality');const factor=`min(1,min(${preset.width}/iw,${preset.height}/ih))`;const scale=`scale=w='max(2,trunc(iw*${factor}/2)*2)':h='max(2,trunc(ih*${factor}/2)*2)'`;if(r.processing||r.deleting||uploadInProgress)throw fail(409,'Another video is being processed. Try again later.');if(Number(req.headers['content-length'])>limit)throw fail(413,'Maximum upload is 10 GiB');uploadInProgress=true;r.processing=true;r.error=null;const totalBytes=Number(req.headers['content-length']);r.progress={stage:'uploading',percent:0,etaSeconds:null};const id=token().slice(0,16),dir=path.join(data,r.code,id),input=path.join(dir,'source');try{await mkdir(dir,{recursive:true});let bytes=0;const uploadStarted=Date.now();await pipeline(req,new Transform({transform(chunk,_,cb){bytes+=chunk.length;if(totalBytes>0){const elapsed=(Date.now()-uploadStarted)/1000;r.progress={stage:'uploading',percent:Math.min(100,Math.floor(bytes/totalBytes*100)),etaSeconds:elapsed>2&&bytes>0?Math.max(0,Math.ceil((totalBytes-bytes)*elapsed/bytes)):null};}cb(bytes>limit?fail(413,'Maximum upload is 10 GiB'):null,chunk);}}),createWriteStream(input));if(!bytes)throw Error('Empty video');r.progress={stage:'probing',percent:null,etaSeconds:null};const total=await probeDuration(input);if(total!==null&&total>MAX_DURATION+.1)throw Error('Video exceeds the three-hour limit');r.progress={stage:'encoding',percent:total?0:null,etaSeconds:null,processedSeconds:0,totalSeconds:total,speed:null};await ffmpeg(['-hide_banner','-loglevel','error','-y','-protocol_whitelist','file,pipe','-threads','1','-filter_threads','1','-i',input,'-map','0:v:0','-map','0:a:0?','-vf',scale,'-t',String(MAX_DURATION+1),'-c:v','libx264','-threads','1','-preset','superfast','-crf','23','-maxrate',preset.maxrate,'-bufsize',preset.bufsize,'-pix_fmt','yuv420p','-sc_threshold','0','-force_key_frames','expr:gte(t,n_forced*4)','-c:a','aac','-b:a','128k','-ac','2','-f','hls','-hls_time','4','-hls_playlist_type','vod','-hls_segment_type','fmp4','-hls_flags','independent_segments','-hls_fmp4_init_filename','init.mp4','-hls_segment_filename',path.join(dir,'seg%05d.m4s'),path.join(dir,'index.m3u8')],({seconds,speed})=>{
+  const done=seconds??r.progress.processedSeconds;
+  r.progress={stage:'encoding',percent:total?Math.min(99,Math.max(0,Math.floor(done/total*100))):null,etaSeconds:total&&speed?Math.ceil(Math.max(0,total-done)/speed):null,processedSeconds:done,totalSeconds:total,speed};
+});r.progress={stage:'finalizing',percent:99,etaSeconds:null};const playlist=await readFile(path.join(dir,'index.m3u8'),'utf8');let duration=0;const segments=[];for(const m of playlist.matchAll(/#EXTINF:([\d.]+),[^\n]*\n([^\n#]+)/g)){const d=Number(m[1]);segments.push({start:duration,duration:d,file:m[2].trim()});duration+=d;}if(!segments.length)throw Error('No playable segments');if(duration>MAX_DURATION+.1)throw Error('Video exceeds the three-hour limit');const old=r.video?.id;r.video={id,quality,name:decodeURIComponent(String(req.headers['x-filename']||'Video')).slice(0,180),duration,segments,codecs:codecs(await readFile(path.join(dir,'init.mp4')))};r.wantPlay=false;transition(r,'paused',0);if(old)await rm(path.join(data,r.code,old),{recursive:true,force:true});}catch(e){r.error=e.code===413?'Maximum upload is 10 GiB':e.message==='Video exceeds the three-hour limit'?e.message:'Could not prepare this video. Check the file format and FFmpeg installation.';await rm(dir,{recursive:true,force:true});console.error(e.message);throw fail(Number.isInteger(e.code)?e.code:422,r.error);}finally{try{await rm(input,{force:true});}finally{r.processing=false;r.progress=null;uploadInProgress=false;r.lastActive=Date.now();}}}
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.mp4':'video/mp4','.m4s':'video/iso.segment'};
 async function sendFile(res,file){let s;try{s=await stat(file);}catch{throw fail(404,'File not found');}res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Content-Length':s.size,'Cache-Control':file.startsWith(data+path.sep)?'private, no-store':'no-cache'});await pipeline(createReadStream(file),res);}
 const server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');const parts=url.pathname.split('/').filter(Boolean);if(req.method==='GET'&&parts[0]!=='api'&&parts[0]!=='media'){const file=parts[0]==='app.js'?'app.js':parts[0]==='style.css'?'style.css':'index.html';return await sendFile(res,path.join(root,'public',file));}
