@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { spawn, execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const exec = promisify(execFile);
+const root = fileURLToPath(new URL('../', import.meta.url));
+const dir = await mkdtemp(path.join(tmpdir(), 'watchparty-smoke-'));
+const port = '3101';
+const base = 'http://127.0.0.1:' + port;
+const key = 'isolated-smoke-test-key-only';
+let server, exited, logs = '';
+const check = (name) => console.log('PASS: ' + name);
+const absent = async file => {
+  await assert.rejects(stat(file), { code: 'ENOENT' });
+};
+async function request(route, { method = 'POST', token, data, bytes } = {}) {
+  const response = await fetch(base + route, {
+    method,
+    headers: {
+      ...(token ? { 'X-Room-Token': token } : {}),
+      ...(bytes ? { 'X-Filename': 'smoke.mp4' } : data !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: bytes ?? (data === undefined ? undefined : JSON.stringify(data)),
+    signal: AbortSignal.timeout(180000),
+  });
+  const result = response.headers.get('content-type')?.includes('application/json')
+    ? await response.json() : Buffer.from(await response.arrayBuffer());
+  return { status: response.status, result };
+}
+async function expect(route, options, status) {
+  const response = await request(route, options);
+  assert.equal(response.status, status, route + ': ' + JSON.stringify(Buffer.isBuffer(response.result) ? '<bytes>' : response.result));
+  return response.result;
+}
+try {
+  const storage = path.join(dir, 'storage');
+  const stale = path.join(storage, 'rooms', 'ABCDEF0123');
+  await mkdir(stale, { recursive: true });
+  await writeFile(path.join(stale, 'old-video'), 'test');
+  const fixture = path.join(dir, 'fixture.mp4');
+  await exec('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=10',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
+    '-t', '24', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', fixture], { timeout: 60000 });
+  check('synthetic video and audio generated');
+  server = spawn(process.execPath, ['server.mjs'], {
+    cwd: root,
+    env: { ...process.env, PORT: port, DATA_DIR: storage, WATCHPARTY_HOST_KEY: key },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  exited = once(server, 'close');
+  server.stdout.on('data', chunk => { logs = (logs + chunk).slice(-8000); });
+  server.stderr.on('data', chunk => { logs = (logs + chunk).slice(-8000); });
+  let ready = false;
+  for (let i = 0; i < 50; i++) {
+    if (server.exitCode !== null) break;
+    try {
+      const r = await request('/', { method: 'GET' });
+      if (r.status === 200) { ready = true; break; }
+    } catch {}
+    await sleep(100);
+  }
+  assert.ok(ready, 'server did not start');
+  check('HTTP website responds');
+  await absent(stale);
+  check('previous-run movie cleanup');
+  await expect('/api/create', { data: { name: 'Stranger', hostKey: 'wrong' } }, 403);
+  check('incorrect host key rejected');
+  const host = await expect('/api/create', { data: { name: 'Host', hostKey: key } }, 200);
+  const api = '/api/' + host.code + '/';
+  const bytes = await readFile(fixture);
+  const upload = await expect(api + 'upload', { token: host.token, bytes }, 200);
+  assert.ok(upload.state.video);
+  assert.ok(upload.state.video.duration >= 23);
+  assert.ok(upload.state.video.segments.length >= 5);
+  const video = upload.state.video;
+  const videoDir = path.join(storage, 'rooms', host.code, video.id);
+  await absent(path.join(videoDir, 'source'));
+  check('video uploaded, encoded into chunks, original removed');
+  await expect(api + 'heartbeat', { token: host.token, data: {} }, 200);
+  const guest = await expect(api + 'join', { data: { name: 'Guest' } }, 200);
+  await expect(api + 'upload', { token: guest.token, bytes }, 403);
+  await expect(api + 'control', { token: guest.token, data: { action: 'play' } }, 403);
+  await expect(api + 'delete-video', { token: guest.token, data: {} }, 403);
+  check('guest cannot upload, control or delete');
+  const media = '/media/' + host.code + '/' + video.id + '/';
+  await expect(media + 'init.mp4', { method: 'GET' }, 404);
+  const init = await expect(media + 'init.mp4', { method: 'GET', token: guest.token }, 200);
+  assert.ok(init.length > 0);
+  const segment = await expect(media + video.segments[0].file, { method: 'GET', token: guest.token }, 200);
+  assert.ok(segment.length > 0);
+  check('media requires room token and delivers actual chunks');
+  const deleted = await expect(api + 'delete-video', { token: host.token, data: {} }, 200);
+  assert.equal(deleted.video, null);
+  await absent(videoDir);
+  await expect(media + 'init.mp4', { method: 'GET', token: guest.token }, 404);
+  assert.deepEqual(await readdir(path.dirname(videoDir)), []);
+  check('host deletion removes chunks and blocks further access');
+  console.log('All isolated smoke checks passed.');
+} catch (error) {
+  console.error(logs);
+  throw error;
+} finally {
+  if (server) {
+    server.kill();
+    await exited;
+  }
+  await rm(dir, { recursive: true, force: true });
+}
