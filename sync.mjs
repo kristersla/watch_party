@@ -17,6 +17,7 @@ export function status(r, p, now = Date.now()) {
   if (now-p.last > STALE) return 'Connection lost';
   if (!s || s.rev !== r.rev || s.source !== r.video?.id) return 'Synchronizing';
   if (s.error) return 'Playback error';
+  if (r.video?.kind==='youtube' && s.viewHidden) return 'Player not visible';
   if (!s.enabled) return 'Enable playback';
   const target = position(r, now);
   if(r.video.kind==='youtube'){

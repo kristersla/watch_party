@@ -33,3 +33,11 @@ test('YouTube stale revisions and unready viewers cannot start room',()=>{
   guest.report.rev=0;reconcile(r,now);assert.equal(r.phase,'buffering');
   guest.report.rev=1;guest.report.enabled=false;reconcile(r,now);assert.equal(r.phase,'buffering');
 });
+
+test('YouTube reports a hidden player and waits until visible again',()=>{
+  const now=10000,r=room(now),guest=r.members.get('guest');
+  guest.report.viewHidden=true;
+  assert.equal(status(r,guest,now),'Player not visible');
+  reconcile(r,now);assert.equal(r.phase,'buffering');
+  guest.report.viewHidden=false;reconcile(r,now);assert.equal(r.phase,'playing');
+});

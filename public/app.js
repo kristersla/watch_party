@@ -9,6 +9,8 @@ function etaText(s){if(!Number.isFinite(s))return 'Estimating time remaining';if
 let localUpload=null,uploading=false;
 let yt=null,ytApiPromise=null;
 let youtubeCinema=true;
+let fullscreenSettlingUntil=0;
+function markFullscreenTransition(){fullscreenSettlingUntil=Date.now()+1500;if(yt)yt.pauseUntil=Math.max(yt.pauseUntil,fullscreenSettlingUntil);}
 try{youtubeCinema=localStorage.getItem('insync-youtube-mode')!=='standard';}catch{}
 const isYoutube=()=>state?.video?.kind==='youtube';
 function renderProgress(){
@@ -65,6 +67,7 @@ function showControls(){
   },3000);
 }
 function updateFullscreen(){
+  if(isYoutube())markFullscreenTransition();
   const active=fullscreenActive();
   playerFrame.classList.toggle('is-fullscreen',active);
   $('fullscreen').textContent=active?'Exit fullscreen':'Fullscreen';
@@ -73,6 +76,7 @@ function updateFullscreen(){
   controlsHovered=false;keyboardControls=false;showControls();
 }
 async function toggleFullscreen(){
+  if(isYoutube())markFullscreenTransition();
   try{
     if(document.fullscreenElement||document.webkitFullscreenElement){
       const exit=document.exitFullscreen||document.webkitExitFullscreen;await exit.call(document);
@@ -236,11 +240,18 @@ function youtubeVisible(){
   if(document.visibilityState==='hidden')return false;
   const iframe=$('youtubeMount').querySelector('iframe');
   if(!iframe)return false;
+  const fs=document.fullscreenElement||document.webkitFullscreenElement;
   const r=iframe.getBoundingClientRect();
-  const w=Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left));
-  const h=Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));
+  const width=document.documentElement.clientWidth||innerWidth;
+  const height=document.documentElement.clientHeight||innerHeight;
+  const w=Math.max(0,Math.min(width,r.right)-Math.max(0,r.left));
+  const h=Math.max(0,Math.min(height,r.bottom)-Math.max(0,r.top));
+  if(fs===iframe&&r.width>=200&&r.height>=200)return true;
   return r.width>=200&&r.height>=200&&w*h>r.width*r.height/2;
 }
+// Do not treat a short geometry change while entering/exiting fullscreen as a hidden tab.
+// A genuinely backgrounded document is never exempt, and new playback still requires visibility.
+function youtubeGeometrySettling(){return document.visibilityState==='visible'&&Date.now()<fullscreenSettlingUntil;}
 $('youtubeLoad').onclick=()=>loadYoutube();
 function renderYoutubeMode(){
   const button=$('youtubeMode');
@@ -316,9 +327,9 @@ function youtubeState(c,code){
     c.priming=false;clearTimeout(c.primeTimer);
     enabled=true;c.blocked=false;sendYoutubeMetadata(c);
     // A user may start the native player locally; the room still controls the shared timeline.
-    if(!connected||!youtubeVisible()||state.phase!=='playing'||Date.now()+clockOffset<state.startAt)pauseYoutube();
+    if(!connected||(!youtubeVisible()&&!youtubeGeometrySettling())||state.phase!=='playing'||Date.now()+clockOffset<state.startAt)pauseYoutube();
     if(wasPriming)$('youtubeNotice').textContent='Ready. Use the group controls to watch together.';
-  }else if(code===2&&previous===1&&Date.now()>c.pauseUntil&&state.phase==='playing'&&Date.now()+clockOffset>=state.startAt){
+  }else if(code===2&&previous===1&&Date.now()>c.pauseUntil&&!youtubeGeometrySettling()&&state.phase==='playing'&&Date.now()+clockOffset>=state.startAt){
     // Respect a local native pause: pause the room rather than silently overriding it.
     enabled=false;$('youtubeNotice').textContent='You paused locally. Click Ready to watch to rejoin.';
   }
@@ -347,12 +358,16 @@ function youtubeReport(){
   const actual=ready?c.player.getCurrentTime():0;
   const playing=state.phase==='playing'&&Date.now()+clockOffset>=state.startAt;
   // Do not invent a contiguous buffer length from YouTube's loaded fraction.
-  return {rev:state.rev,source:state.video.id,time:Number.isFinite(actual)?actual:0,ahead:0,enabled:!!(ready&&enabled),stalled:!ready||!youtubeVisible()||c.priming||code===3||(playing?code!==1:![1,2,5].includes(code)),error:mediaError};
+  const hidden=!!(ready&&!youtubeVisible()&&!youtubeGeometrySettling());
+  return {rev:state.rev,source:state.video.id,time:Number.isFinite(actual)?actual:0,ahead:0,enabled:!!(ready&&enabled),viewHidden:hidden,stalled:!ready||hidden||c.priming||code===3||(playing?code!==1:![1,2,5].includes(code)),error:mediaError};
 }
 function syncYoutube(){
   const c=yt;if(!c?.ready||mediaError)return;
   sendYoutubeMetadata(c);
-  if(!connected||!youtubeVisible()){if(!c.priming)pauseYoutube();return;}
+  if(!connected||!youtubeVisible()){
+    if(!c.priming&&(!connected||!youtubeGeometrySettling()))pauseYoutube();
+    return;
+  }
   if(c.priming)return;
   const now=Date.now(),code=c.player.getPlayerState(),actual=c.player.getCurrentTime(),t=target();
   const playing=state.phase==='playing'&&now+clockOffset>=state.startAt;
