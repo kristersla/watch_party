@@ -57,3 +57,9 @@ button{border-color:var(--line);background:#222226;border-radius:6px;padding:8px
 .player-frame.youtube-mode:is(:fullscreen,.is-fullscreen,.expanded) .player{position:relative;inset:auto;display:block;flex:1 1 0;min-height:0;width:100%;height:auto;aspect-ratio:auto;border:0;border-radius:0}
 .player-frame.youtube-mode:is(:fullscreen,.is-fullscreen,.expanded) .controls{position:relative;inset:auto;flex:0 0 auto;padding:12px 24px;opacity:1;pointer-events:auto;background:#111114}
 @media(max-width:600px){.player-frame.youtube-mode:is(:fullscreen,.is-fullscreen,.expanded) .controls{padding:8px 12px}}
+
+/* Collapse adjacent group controls without obscuring any part of the YouTube embed. */
+.reveal-controls{display:none}
+.player-frame.is-fullscreen.youtube-mode.controls-hidden{cursor:auto}
+.player-frame.is-fullscreen.youtube-mode.controls-hidden .controls{display:none}
+.player-frame.is-fullscreen.youtube-mode.controls-hidden .reveal-controls{display:block;flex:0 0 16px;order:3;min-height:16px;width:100%;padding:0;border:0;border-radius:0;background:#111114;color:#aaa;font:10px/16px system-ui;cursor:pointer}

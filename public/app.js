@@ -50,7 +50,7 @@ const playerFrame=$('playerFrame'),playerControls=playerFrame.querySelector('.co
 let idleTimer=null,controlsHovered=false,keyboardControls=false,wasPlaying=false,fillVideo=true;
 try{fillVideo=localStorage.getItem('insync-fill')!=='fit';}catch{}
 const fullscreenActive=()=>document.fullscreenElement===playerFrame||document.webkitFullscreenElement===playerFrame||playerFrame.classList.contains('expanded');
-const moviePlaying=()=>!isYoutube()&&!!state?.video&&state.phase==='playing'&&enabled&&!v.paused&&!mediaError&&!v.ended;
+const moviePlaying=()=>!!state?.video&&state.phase==='playing'&&enabled&&!mediaError&&(isYoutube()?yt?.ready&&yt.player.getPlayerState()===1:!v.paused&&!v.ended);
 function setFill(){
   playerFrame.classList.toggle('fill-video',fillVideo);
   $('fitMode').textContent=fillVideo?'Fit video':'Fill screen';
@@ -60,10 +60,14 @@ setFill();
 $('fitMode').onclick=()=>{fillVideo=!fillVideo;setFill();try{localStorage.setItem('insync-fill',fillVideo?'fill':'fit');}catch{}};
 function showControls(){
   clearTimeout(idleTimer);
+  if(isYoutube()&&playerFrame.classList.contains('controls-hidden'))markFullscreenTransition();
   playerFrame.classList.remove('controls-hidden');
   if(!fullscreenActive()||!moviePlaying()||controlsHovered||scrubbing||keyboardControls)return;
   idleTimer=setTimeout(()=>{
-    if(fullscreenActive()&&moviePlaying()&&!controlsHovered&&!scrubbing&&!keyboardControls)playerFrame.classList.add('controls-hidden');
+    if(fullscreenActive()&&moviePlaying()&&!controlsHovered&&!scrubbing&&!keyboardControls){
+      if(isYoutube())markFullscreenTransition();
+      playerFrame.classList.add('controls-hidden');
+    }
   },3000);
 }
 function updateFullscreen(){
@@ -89,7 +93,11 @@ async function toggleFullscreen(){
     }
   }finally{updateFullscreen();}
 }
-$('fullscreen').onclick=toggleFullscreen;
+$('fullscreen').onclick=()=>{controlsHovered=false;keyboardControls=false;$('fullscreen').blur();toggleFullscreen();};
+$('revealControls').addEventListener('pointerenter',showControls);
+$('revealControls').addEventListener('pointerdown',showControls);
+$('revealControls').addEventListener('focus',showControls);
+$('revealControls').onclick=()=>{showControls();$('fullscreen').focus();};
 playerFrame.querySelector('.player').addEventListener('dblclick',toggleFullscreen);
 playerFrame.addEventListener('pointermove',()=>{keyboardControls=false;showControls();});
 playerFrame.addEventListener('pointerdown',()=>{keyboardControls=false;showControls();});
