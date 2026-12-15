@@ -48,6 +48,8 @@ v.addEventListener('volumechange',renderAudio);
 renderAudio();
 const playerFrame=$('playerFrame'),playerControls=playerFrame.querySelector('.controls');
 let idleTimer=null,controlsHovered=false,keyboardControls=false,wasPlaying=false,fillVideo=true;
+const CONTROL_IDLE_MS=3000,CONTROL_LEAVE_MS=450;
+let controlLeaveDeadline=0;
 try{fillVideo=localStorage.getItem('insync-fill')!=='fit';}catch{}
 const fullscreenActive=()=>document.fullscreenElement===playerFrame||document.webkitFullscreenElement===playerFrame||playerFrame.classList.contains('expanded');
 const moviePlaying=()=>!!state?.video&&state.phase==='playing'&&enabled&&!mediaError&&(isYoutube()?yt?.ready&&yt.player.getPlayerState()===1:!v.paused&&!v.ended);
@@ -60,15 +62,18 @@ setFill();
 $('fitMode').onclick=()=>{fillVideo=!fillVideo;setFill();try{localStorage.setItem('insync-fill',fillVideo?'fill':'fit');}catch{}};
 function showControls(){
   clearTimeout(idleTimer);
+  if(playerFrame.classList.contains('controls-hidden'))controlLeaveDeadline=0;
   if(isYoutube()&&playerFrame.classList.contains('controls-hidden'))markFullscreenTransition();
   playerFrame.classList.remove('controls-hidden');
-  if(!fullscreenActive()||!moviePlaying()||controlsHovered||scrubbing||keyboardControls)return;
+  if(!fullscreenActive()||!moviePlaying()||controlsHovered||scrubbing||keyboardControls){controlLeaveDeadline=0;return;}
+  const delay=controlLeaveDeadline?Math.max(0,controlLeaveDeadline-Date.now()):CONTROL_IDLE_MS;
   idleTimer=setTimeout(()=>{
     if(fullscreenActive()&&moviePlaying()&&!controlsHovered&&!scrubbing&&!keyboardControls){
       if(isYoutube())markFullscreenTransition();
+      controlLeaveDeadline=0;
       playerFrame.classList.add('controls-hidden');
     }
-  },3000);
+  },delay);
 }
 function updateFullscreen(){
   if(isYoutube())markFullscreenTransition();
@@ -77,7 +82,7 @@ function updateFullscreen(){
   $('fullscreen').textContent=active?'Exit fullscreen':'Fullscreen';
   $('fullscreen').setAttribute('aria-pressed',String(active));
   $('fitMode').hidden=!active||isYoutube();
-  controlsHovered=false;keyboardControls=false;showControls();
+  controlsHovered=false;keyboardControls=false;controlLeaveDeadline=0;showControls();
 }
 async function toggleFullscreen(){
   if(isYoutube())markFullscreenTransition();
@@ -101,8 +106,12 @@ $('revealControls').onclick=()=>{showControls();$('fullscreen').focus();};
 playerFrame.querySelector('.player').addEventListener('dblclick',toggleFullscreen);
 playerFrame.addEventListener('pointermove',()=>{keyboardControls=false;showControls();});
 playerFrame.addEventListener('pointerdown',()=>{keyboardControls=false;showControls();});
-playerControls.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'){controlsHovered=true;showControls();}});
-playerControls.addEventListener('pointerleave',()=>{controlsHovered=false;showControls();});
+playerControls.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'){controlsHovered=true;controlLeaveDeadline=0;showControls();}});
+playerControls.addEventListener('pointerleave',()=>{
+  controlsHovered=false;
+  controlLeaveDeadline=Date.now()+CONTROL_LEAVE_MS;
+  showControls();
+});
 playerControls.addEventListener('focusin',()=>{if(keyboardControls)showControls();});
 playerControls.addEventListener('focusout',()=>{keyboardControls=false;showControls();});
 document.addEventListener('fullscreenchange',updateFullscreen);
@@ -264,9 +273,9 @@ $('youtubeLoad').onclick=()=>loadYoutube();
 function renderYoutubeMode(){
   const button=$('youtubeMode');
   button.hidden=!isYoutube();
-  button.textContent=youtubeCinema?'Standard mode':'Cinema mode';
+  button.textContent=youtubeCinema?'Cinema: On':'Cinema: Off';
   button.setAttribute('aria-pressed',String(youtubeCinema));
-  button.title=youtubeCinema?'Show YouTube controls for quality, captions and settings':'Hide native playback controls';
+  button.title=youtubeCinema?'Cinema mode is on. Click for YouTube quality, captions and settings.':'Standard mode is on. Click to hide native playback controls.';
 }
 $('youtubeMode').onclick=()=>{
   if(!isYoutube())return;

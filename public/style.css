@@ -63,3 +63,11 @@ button{border-color:var(--line);background:#222226;border-radius:6px;padding:8px
 .player-frame.is-fullscreen.youtube-mode.controls-hidden{cursor:auto}
 .player-frame.is-fullscreen.youtube-mode.controls-hidden .controls{display:none}
 .player-frame.is-fullscreen.youtube-mode.controls-hidden .reveal-controls{display:block;flex:0 0 16px;order:3;min-height:16px;width:100%;padding:0;border:0;border-radius:0;background:#111114;color:#aaa;font:10px/16px system-ui;cursor:pointer}
+
+/* Hide the parent-page cursor during idle fullscreen; the cross-origin player owns its internal cursor. */
+.player-frame.is-fullscreen.controls-hidden{cursor:none}
+.player-frame.is-fullscreen.youtube-mode.controls-hidden{cursor:none}
+.player-frame.is-fullscreen.youtube-mode.controls-hidden #youtubeBox,
+.player-frame.is-fullscreen.youtube-mode.controls-hidden #youtubeMount,
+.player-frame.is-fullscreen.youtube-mode.controls-hidden #youtubeMount iframe,
+.player-frame.is-fullscreen.youtube-mode.controls-hidden .reveal-controls{cursor:none}
