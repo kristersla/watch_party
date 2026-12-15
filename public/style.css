@@ -78,3 +78,39 @@ button{border-color:var(--line);background:#222226;border-radius:6px;padding:8px
 
 /* A blank, non-overlapping edge target replaces the visible Show controls label. */
 .player-frame.is-fullscreen.youtube-mode.controls-hidden .reveal-controls{flex:0 0 8px;min-height:8px;height:8px;background:#000;color:transparent;font-size:0;cursor:none;outline-offset:-2px}
+
+/* Zugspitze screening identity. Decorative art stays outside the player and
+   no fullscreen dimensions, playback controls or synchronization rules change. */
+:root{--bg:#101a20;--panel:#19272f;--line:#344650;--fg:#eaf1f2;--muted:#a9bac2;--accent:#d2e3e5}
+body{background:var(--bg)}
+header{border-color:var(--line)}
+.alpine-brand{gap:12px;line-height:1.04;letter-spacing:0}
+.alpine-mark{flex:none;color:#c5d9de}
+.alpine-wordmark{display:block;font:600 23px/1.05 Georgia,serif;letter-spacing:.015em}
+.alpine-wordmark>span{display:block;margin-top:5px;font:500 9px/1.1 system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.alpine-tag{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.alpine-welcome{position:relative;isolation:isolate;max-width:620px;margin:6vh auto 50px}
+.alpine-landscape{position:fixed;inset:0 0 auto;height:min(76vh,760px);z-index:-1;pointer-events:none;overflow:hidden}
+.alpine-landscape svg{width:100%;height:100%;opacity:.64;display:block}
+.alpine-intro{padding:8px 0 30px}
+.alpine-kicker,.alpine-room-kicker{font-size:10px;font-weight:600;letter-spacing:.17em;text-transform:uppercase;color:#b6cbd0;margin:0 0 12px}
+.alpine-intro h1{font:400 clamp(58px,10vw,94px)/.95 Georgia,serif;letter-spacing:-.045em;color:#f5f6ef;margin:0 0 18px;text-shadow:0 2px 24px #101a2080}
+.alpine-intro h1>span{display:block;font:500 clamp(13px,3vw,19px)/1.4 system-ui,sans-serif;letter-spacing:.18em;text-transform:uppercase;margin-top:16px}
+.alpine-intro>p:last-child{font-size:14px;color:#d0dde0;margin:0}
+.alpine-welcome .entry{background:#15232bea;border-color:#53687380;box-shadow:0 16px 55px #07111644;border-radius:10px}
+input:not([type=range]):not([type=checkbox]){background:#101b22;border-color:#3c515d;color:var(--fg)}
+button{background:#253640;border-color:#3b4e59;color:var(--fg)}
+.primary{background:#d6e5e6;border-color:#d6e5e6;color:#12242c}
+.ghost{background:transparent}
+.alpine-room-kicker{margin:0 0 6px}
+.roomhead h2{font-family:Georgia,serif;font-weight:400;letter-spacing:-.025em;font-size:clamp(22px,3vw,30px)}
+.player-frame:not(.is-fullscreen) .empty{background:radial-gradient(ellipse at 50% 80%,#243c48,#0a151d 75%)}
+.player-frame:not(.is-fullscreen) .emptyicon{color:#b4cbd2}
+.player-frame:not(.is-fullscreen) .controls{background:#19272f;border-color:var(--line)}
+.panel,.invite{border-color:var(--line)}
+.count,.avatar{background:#293e48;color:#e3eef0}
+.tiny-dot,.meter div{background:#a9c5c0}
+.meter{background:#344650}
+.quality-control select{background:#19272f;border-color:#344650}
+.upload-progress progress{accent-color:#b4cdd1}
+@media(max-width:600px){.alpine-tag{display:none}.alpine-welcome{margin-top:4vh}.alpine-intro{padding-bottom:22px}.alpine-wordmark{font-size:20px}.alpine-mark{width:32px}.roomhead h2{font-size:21px}}
