@@ -43,3 +43,9 @@ The server stores room state in memory and videos on local disk. Restarting lose
 ## Verification
 
 Five automated synchronization-state tests pass. The HTTP API was exercised with two separate participant tokens, a real FFmpeg-transcoded test video, segment retrieval, unauthorized viewer play rejection, and the all-ready playback transition. Full browser playback was not verified because the test environment blocks browser navigation, so real-device playback and timing should be tested locally before deploying.
+
+## Private-host safeguards
+
+Set `WATCHPARTY_HOST_KEY` to a secret of at least 16 characters before starting the server. It is required to create rooms; viewers use the invitation code. Keep the key out of Git and use HTTPS before exposing the app. Video segment requests require an active room token.
+
+The server allows four rooms and one simultaneous upload/conversion, with a 10 GiB upload limit, three-hour video limit, single-thread encoding, and a 3 Mbps video peak target (plus audio). These are application-level restrictions; use systemd CPU and memory limits as well. The host can delete a prepared movie from the room. Rooms with no activity for an hour are cleaned up, and previous-run room directories inside DATA_DIR/rooms are removed at startup because room state is in memory. Give each service a dedicated DATA_DIR and do not share it between running instances. This is not a guarantee of zero network or disk impact.
