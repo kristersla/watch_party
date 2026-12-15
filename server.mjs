@@ -70,14 +70,17 @@ async function probeInput(input){
   }
 }
 function canCopy(probe,preset,total){
-  if(!probe||!total||!probe.format?.format_name?.split(',').includes('mp4'))return false;
+  const reject=reason=>{console.log('Fast preparation unavailable:',reason);return false;};
+  if(!probe||!total||!probe.format?.format_name?.split(',').includes('mp4'))return reject('Not a recognized MP4 with known duration');
   const video=probe.streams?.find(s=>s.codec_type==='video'),audio=probe.streams?.find(s=>s.codec_type==='audio');
   const rate=Number(probe.format.bit_rate),maxrate=Number.parseFloat(preset.maxrate)*1000000;
-  if(!video||video.codec_name!=='h264'||video.codec_tag_string!=='avc1'||!['Baseline','Constrained Baseline','Main','High'].includes(video.profile)||video.pix_fmt!=='yuv420p'||video.field_order!=='progressive'||video.level>51||video.width>preset.width||video.height>preset.height||video.width%2||video.height%2||video.sample_aspect_ratio!=='1:1'||video.tags?.rotate||video.side_data_list?.some(s=>s.rotation))return false;
+  if(!video)return reject('No video stream');
+  if(video.codec_name!=='h264'||video.codec_tag_string!=='avc1'||!['Baseline','Constrained Baseline','Main','High'].includes(video.profile)||video.pix_fmt!=='yuv420p')return reject('Video codec/profile/pixel format: '+[video.codec_name,video.codec_tag_string,video.profile,video.pix_fmt].join(', '));
+  if(video.field_order!=='progressive'||video.level>51||video.width>preset.width||video.height>preset.height||video.width%2||video.height%2||video.sample_aspect_ratio!=='1:1'||video.tags?.rotate||video.side_data_list?.some(s=>s.rotation))return reject('Video geometry: '+JSON.stringify({width:video.width,height:video.height,fieldOrder:video.field_order,level:video.level,sar:video.sample_aspect_ratio,rotation:video.tags?.rotate}));
   const [num,den]=String(video.avg_frame_rate||'0/0').split('/').map(Number);
-  if(!den||num/den<=0||num/den>60||!Number.isFinite(rate)||rate<=0||rate>maxrate+128000)return false;
-  if(!Number.isFinite(Number(video.start_time))||Math.abs(Number(video.start_time))>.1)return false;
-  if(audio&&(audio.codec_name!=='aac'||audio.profile!=='LC'||audio.channels!==2||!Number.isFinite(Number(audio.bit_rate))||Number(audio.bit_rate)>160000||!Number.isFinite(Number(audio.start_time))||Math.abs(Number(audio.start_time))>.1))return false;
+  if(!den||num/den<=0||num/den>60||!Number.isFinite(rate)||rate<=0||rate>maxrate+128000)return reject('Frame rate or bitrate: '+video.avg_frame_rate+', '+rate);
+  if(!Number.isFinite(Number(video.start_time))||Math.abs(Number(video.start_time))>.1)return reject('Video start time: '+video.start_time);
+  if(audio&&(audio.codec_name!=='aac'||audio.profile!=='LC'||audio.channels!==2||!Number.isFinite(Number(audio.bit_rate))||Number(audio.bit_rate)>160000||!Number.isFinite(Number(audio.start_time))||Math.abs(Number(audio.start_time))>.1))return reject('Audio format: '+JSON.stringify({codec:audio.codec_name,profile:audio.profile,channels:audio.channels,bitrate:audio.bit_rate,start:audio.start_time}));
   return true;
 }
 async function readSegments(dir){
