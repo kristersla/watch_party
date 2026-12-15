@@ -71,4 +71,5 @@ setInterval(()=>{for(const r of rooms.values())reconcile(r);},200).unref();setIn
     rm(path.join(data,code),{recursive:true,force:true}).then(()=>rooms.delete(code)).catch(e=>{r.deleting=false;console.error('Room cleanup failed:',e.message);});
   }
 },60000).unref();
-server.requestTimeout=2*60*60*1000;server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Watchparty running at http://localhost:'+(process.env.PORT||3000)));
+server.requestTimeout=2*60*60*1000;const bindHost=process.env.BIND_HOST||'127.0.0.1';
+server.listen(Number(process.env.PORT||3000),bindHost,()=>console.log('Watchparty running at http://'+bindHost+':'+(process.env.PORT||3000)));
