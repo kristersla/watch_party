@@ -19,6 +19,11 @@ export function status(r, p, now = Date.now()) {
   if (s.error) return 'Playback error';
   if (!s.enabled) return 'Enable playback';
   const target = position(r, now);
+  if(r.video.kind==='youtube'){
+    if(!r.video.duration||s.stalled)return 'Buffering';
+    if(Math.abs(s.time-target)>(r.phase==='playing'?3:1.5))return 'Synchronizing';
+    return 'Ready';
+  }
   const needed = Math.min(r.phase === 'playing' ? LOW_BUFFER : START_BUFFER, Math.max(0, r.video.duration - target));
   if (s.stalled || s.ahead + 0.18 < needed || (r.phase !== 'playing' && Math.abs(s.time-target)>0.25)) return 'Buffering';
   return 'Ready';
@@ -29,5 +34,5 @@ export function reconcile(r, now = Date.now()) {
   if (!r.members.has(r.host)) { r.wantPlay=false; transition(r,'paused',position(r,now),now); return; }
   if (position(r, now) >= r.video.duration - 0.04) { r.wantPlay=false; transition(r,'paused',r.video.duration,now); return; }
   if (r.phase === 'buffering' && [...r.members.values()].every(p=>status(r,p,now)==='Ready')) transition(r,'playing',r.position,now);
-  else if (r.phase === 'playing' && now > r.startAt + 450 && [...r.members.values()].some(p=>status(r,p,now)!=='Ready')) freeze(r,now);
+  else if (r.phase === 'playing' && now > r.startAt + (r.video.kind==='youtube'?2500:450) && [...r.members.values()].some(p=>status(r,p,now)!=='Ready')) freeze(r,now);
 }
